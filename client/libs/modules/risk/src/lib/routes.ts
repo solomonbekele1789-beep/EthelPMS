@@ -22,31 +22,31 @@ export const riskRoutes: Routes = [
         path: 'list',
         loadComponent: () => import('./pages/risk-list/risk-list.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'risk.risks.read' }
+        data: { permission: 'risk.risks.read', breadcrumb: 'Risk Register' }
       },
       {
         path: 'create',
         loadComponent: () => import('./pages/risk-create/risk-create.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'risk.risks.create' }
+        data: { permission: 'risk.risks.create', breadcrumb: 'New Risk' }
       },
       {
         path: 'categories',
         loadComponent: () => import('./pages/category-list/category-list.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'risk.categories.read' }
+        data: { permission: 'risk.categories.read', breadcrumb: 'Risk Categories' }
       },
       {
         path: 'matrix',
         loadComponent: () => import('./pages/risk-matrix/risk-matrix.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'risk.risks.read' }
+        data: { permission: 'risk.risks.read', breadcrumb: 'Risk Matrix' }
       },
       {
         path: ':id',
         loadComponent: () => import('./pages/risk-detail/risk-detail.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'risk.risks.read' }
+        data: { permission: 'risk.risks.read', breadcrumb: 'Risk Details' }
       },
     ]
   }

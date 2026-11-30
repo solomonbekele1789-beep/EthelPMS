@@ -2,8 +2,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.Notifications.Application.Abstractions;
+using NGO.PMS.Notifications.Application.Services;
 using NGO.PMS.Notifications.Infrastructure.Persistence;
 using NGO.PMS.Notifications.Infrastructure.Services;
+using NGO.PMS.SharedKernel.Outbox;
 
 namespace NGO.PMS.Notifications.API;
 
@@ -27,7 +29,20 @@ public static class NotificationsModuleExtensions
         });
 
         services.AddScoped<INotificationsDbContext>(sp => sp.GetRequiredService<NotificationsDbContext>());
+        services.AddScoped<OutboxWriter<NotificationsDbContext>>();
         services.AddScoped<INotificationSender, LogNotificationSender>();
+
+        // SMS Gateway: use HttpSmsSender when configured, NullSmsSender in Development
+        var smsProvider = configuration["Sms:Provider"];
+        var smsApiUrl = configuration[$"Sms:{smsProvider}:ApiUrl"];
+        if (!string.IsNullOrEmpty(smsApiUrl))
+        {
+            services.AddHttpClient<ISmsSender, HttpSmsSender>();
+        }
+        else
+        {
+            services.AddScoped<ISmsSender, NullSmsSender>();
+        }
 
         return services;
     }

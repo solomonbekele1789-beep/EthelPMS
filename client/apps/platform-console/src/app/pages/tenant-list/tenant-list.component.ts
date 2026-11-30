@@ -13,7 +13,7 @@ import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { DatePipe } from '@angular/common';
 import { TranslatePipe } from '@ngx-translate/core';
-import { ApiService } from '@ethelpms/shared/core';
+import { PlatformTenantService } from '../../services/tenant.service';
 
 interface TenantSummary {
   id: string;
@@ -330,7 +330,7 @@ interface PagedResult<T> {
 })
 export default class TenantListComponent implements OnInit {
   private readonly router = inject(Router);
-  private readonly api = inject(ApiService);
+  private readonly tenantService = inject(PlatformTenantService);
 
   readonly searchControl = new FormControl('');
   readonly statusFilters = ['All', 'Active', 'Suspended', 'PendingSetup'];
@@ -369,7 +369,7 @@ export default class TenantListComponent implements OnInit {
     const status = this.activeStatus() === 'All' ? undefined : this.activeStatus();
     const search = this.searchControl.value || undefined;
 
-    this.api.get<any>('/platform/tenants', undefined).subscribe({
+    this.tenantService.listTenants({ page, pageSize, search, status }).subscribe({
       next: (result) => {
         const rawItems = (result?.items || result?.data || []) as any[];
         const items: TenantSummary[] = rawItems.map((t: any) => ({

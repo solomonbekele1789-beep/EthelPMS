@@ -7,12 +7,15 @@ export interface UiState {
   sidebarCollapsed: boolean;
   theme: 'light' | 'dark';
   language: string;
+  /** Number of in-flight HTTP requests managed by loadingInterceptor */
+  pendingRequests: number;
 }
 
 export const initialUiState: UiState = {
   sidebarCollapsed: false,
   theme: 'light',
   language: 'en',
+  pendingRequests: 0,
 };
 
 export const uiReducer = createReducer(
@@ -36,5 +39,15 @@ export const uiReducer = createReducer(
   on(UiActions.setLanguage, (state, { language }) => ({
     ...state,
     language,
+  })),
+
+  on(UiActions.incrementPending, (state) => ({
+    ...state,
+    pendingRequests: state.pendingRequests + 1,
+  })),
+
+  on(UiActions.decrementPending, (state) => ({
+    ...state,
+    pendingRequests: Math.max(0, state.pendingRequests - 1),
   }))
 );

@@ -19,9 +19,9 @@ public class NotificationsDbContext : MultiTenantDbContext, INotificationsDbCont
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.HasDefaultSchema("collab");
+        modelBuilder.HasDefaultSchema("notifications");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(NotificationsDbContext).Assembly);
-        modelBuilder.Entity<OutboxMessage>().ToTable("notification_outbox_messages");
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

@@ -1,8 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using NGO.PMS.Contracts.Services;
+using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.FundAccounting.Application.Abstractions;
 using NGO.PMS.FundAccounting.Infrastructure.Persistence;
+using NGO.PMS.FundAccounting.Infrastructure.Services;
 
 namespace NGO.PMS.FundAccounting.API;
 
@@ -26,6 +29,8 @@ public static class FundAccountingModuleExtensions
         });
 
         services.AddScoped<IFundAccountingDbContext>(sp => sp.GetRequiredService<FundAccountingDbContext>());
+        services.AddScoped<OutboxWriter<FundAccountingDbContext>>();
+        services.AddScoped<IFundAccountingReadService, FundAccountingReadService>();
 
         return services;
     }

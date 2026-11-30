@@ -26,8 +26,12 @@
       "@ethelpms/modules/procurement": ["./libs/modules/procurement/src/index.ts"],
       "@ethelpms/modules/fund-accounting": ["./libs/modules/fund-accounting/src/index.ts"],
       "@ethelpms/modules/cash-bank": ["./libs/modules/cash-bank/src/index.ts"],
+      "@ethelpms/modules/governance": ["./libs/modules/governance/src/index.ts"],
+      "@ethelpms/modules/hr": ["./libs/modules/hr/src/index.ts"],
+      "@ethelpms/modules/administration": ["./libs/modules/administration/src/index.ts"],
       "@ethelpms/modules/assets": ["./libs/modules/assets/src/index.ts"],
       "@ethelpms/modules/training": ["./libs/modules/training/src/index.ts"],
+      "@ethelpms/modules/travel": ["./libs/modules/travel/src/index.ts"],
       "@ethelpms/modules/tasks": ["./libs/modules/tasks/src/index.ts"],
       "@ethelpms/modules/risk": ["./libs/modules/risk/src/index.ts"],
       "@ethelpms/modules/donors": ["./libs/modules/donors/src/index.ts"],
@@ -40,7 +44,8 @@
       "@ethelpms/modules/knowledge": ["./libs/modules/knowledge/src/index.ts"],
       "@ethelpms/modules/partnerships": ["./libs/modules/partnerships/src/index.ts"],
       "@ethelpms/modules/reports": ["./libs/modules/reports/src/index.ts"],
-      "@ethelpms/modules/import-export": ["./libs/modules/import-export/src/index.ts"]
+      "@ethelpms/modules/import-export": ["./libs/modules/import-export/src/index.ts"],
+      "@ethelpms/modules/field-ops": ["./libs/modules/field-ops/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

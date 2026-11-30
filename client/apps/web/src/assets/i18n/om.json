@@ -1,0 +1,146 @@
+{
+  "common": {
+    "save": "Olkaa'i",
+    "cancel": "Dhiisi",
+    "delete": "Haqxi",
+    "search": "Barbaadi...",
+    "loading": "Fe'aa jira...",
+    "create": "Uumi",
+    "edit": "Gulaali",
+    "back": "Duubatti deebi'i",
+    "yes": "Eeyyee",
+    "no": "Lakki",
+    "submit": "Galchi",
+    "close": "Cufi"
+  },
+  "nav": {
+    "dashboard": "Gabatee",
+    "users": "Fayyadamtoota",
+    "projects": "Proyeektiiwwan",
+    "travel": "Imala & Ergama",
+    "hr": "Hojjettoota",
+    "fieldOps": "Hojii Dirree",
+    "assets": "Qabeenya",
+    "documents": "Galmee",
+    "importExport": "Galchi/Baasi"
+  },
+  "travel": {
+    "title": "Imala & Ergama Bulchuu",
+    "requests": {
+      "title": "Gaaffii Imala",
+      "new": "Gaaffii Haaraa",
+      "noData": "Gaaffii imala hin argamne"
+    },
+    "perDiem": {
+      "title": "Mindaa Guyyaa",
+      "new": "Gatii Haaraa",
+      "noData": "Mindaa guyyaa hin argamne"
+    },
+    "settlements": {
+      "title": "Qulqulleessaa Baasii",
+      "new": "Qulqulleessaa Haaraa",
+      "noData": "Qulqulleessaa hin argamne"
+    },
+    "missionReports": {
+      "new": "Gabaasa Haaraa",
+      "noData": "Gabaasa ergamaa hin argamne",
+      "summary": "Cuunfaa",
+      "followUp": "Tarkaanfii Itti Aanuu"
+    },
+    "tabs": {
+      "requests": "Gaaffii Imala",
+      "perDiem": "Mindaa Guyyaa",
+      "settlements": "Qulqulleessaa Baasii",
+      "missionReports": "Gabaasa Ergamaa"
+    },
+    "kpi": {
+      "pending": "Eeggachaa",
+      "active": "Imala Hojjachaa",
+      "unsettled": "Hin qulqullaane",
+      "pendingSettlements": "Qulqulleessaa Eeggachaa"
+    }
+  },
+  "assets": {
+    "warehouses": {
+      "title": "Kuusaalee",
+      "new": "Kuusaa Haaraa",
+      "code": "Koodii",
+      "name": "Maqaa",
+      "location": "Teessoo",
+      "activeOnly": "Hojjachaa Qofa",
+      "noData": "Kuusaan hin argamne"
+    },
+    "stockBatches": {
+      "title": "Gareen Madda",
+      "batchNumber": "Lakk. Garee",
+      "quantity": "Baay'ina",
+      "unitCost": "Gatii",
+      "received": "Fudhataame",
+      "expiry": "Dhumaa",
+      "expiringOnly": "Dhumnaa qofa",
+      "noData": "Gareen hin argamne",
+      "ok": "Gaarii",
+      "expiringSoon": "Dhumnaa jira",
+      "expired": "Dhumee"
+    },
+    "requisitions": {
+      "title": "Gaaffii",
+      "number": "Lakk.",
+      "warehouse": "Kuusaa",
+      "status": "Haala",
+      "lines": "Sarara",
+      "approve": "Fudhadhu",
+      "noData": "Gaaffiin hin argamne"
+    },
+    "transfers": {
+      "title": "Dabarsaa",
+      "number": "Lakk.",
+      "from": "Irraa",
+      "to": "Gara",
+      "status": "Haala",
+      "date": "Guyyaa",
+      "noData": "Dabarsaan hin argamne"
+    }
+  },
+  "documents": {
+    "contracts": {
+      "title": "Waadaalee",
+      "new": "Waadaa Haaraa",
+      "all": "Waadaalee Hunda",
+      "expiring": "Dhumaa Jiruu",
+      "number": "Lakk. Waadaa",
+      "counterparty": "Miseensa",
+      "category": "Gosa",
+      "endDate": "Guyyaa Xumuraa",
+      "value": "Gatii",
+      "daysLeft": "Guyyaalee Hafan",
+      "noData": "Waadaan hin argamne",
+      "noExpiring": "Waadaa dhumaa jiru hin jiru"
+    }
+  },
+  "importExport": {
+    "accountingExport": {
+      "title": "Baasii Herrega",
+      "subtitle": "QuickBooks ykn Peachtree/Sage dhaaf fe'aa buufadhu",
+      "fromDate": "Irraa Guyyaa",
+      "toDate": "Hanga Guyyaa",
+      "quickbooksDesc": "QuickBooks IIF Baasii",
+      "iifFormat": "Faakii: .iif",
+      "iifDescription": "QuickBooks Desktop keessatti galchi",
+      "downloadQuickBooks": "QuickBooks Buufadhu (.iif)",
+      "peachtreeDesc": "Peachtree / Sage 50 Baasii",
+      "csvFormat": "Faakii: .csv",
+      "csvDescription": "Peachtree fi Sage 50 waliin walsimuu CSV",
+      "downloadPeachtree": "Peachtree Buufadhu (.csv)",
+      "dateRequired": "Guyyaaleen lamaanuu barbaachisaa"
+    }
+  },
+  "auth": {
+    "login": {
+      "title": "Gara EthelPMS Seeni",
+      "email": "Teessoo Email",
+      "password": "Jecha Icciitii",
+      "submit": "Seeni"
+    }
+  }
+}

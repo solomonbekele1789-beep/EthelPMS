@@ -13,6 +13,7 @@ public class TestDocumentsDbContext : DbContext, IDocumentsDbContext
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentVersion> DocumentVersions => Set<DocumentVersion>();
     public DbSet<DocumentComment> DocumentComments => Set<DocumentComment>();
+    public DbSet<ContractRecord> ContractRecords => Set<ContractRecord>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     public TestDocumentsDbContext(DbContextOptions<TestDocumentsDbContext> options)
@@ -41,6 +42,12 @@ public class TestDocumentsDbContext : DbContext, IDocumentsDbContext
         });
 
         modelBuilder.Entity<DocumentComment>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Ignore(x => x.DomainEvents);
+        });
+
+        modelBuilder.Entity<ContractRecord>(e =>
         {
             e.HasKey(x => x.Id);
             e.Ignore(x => x.DomainEvents);

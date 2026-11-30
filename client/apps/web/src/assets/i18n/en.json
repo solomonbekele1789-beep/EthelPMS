@@ -39,6 +39,19 @@
     "none": "None",
     "createdAt": "Created At"
   },
+  "fieldOps": {
+    "title": "Field Operations",
+    "visits": "Field Visits",
+    "reports": "Field Reports",
+    "syncQueue": "Sync Queue",
+    "newVisit": "New Visit",
+    "newReport": "New Report",
+    "syncNow": "Sync Now",
+    "clearQueue": "Clear Queue",
+    "noQueuedItems": "No items in sync queue",
+    "onlineMode": "Connected - Data will sync in real-time",
+    "offlineMode": "Offline - Data will be queued for later sync"
+  },
   "auth": {
     "login": {
       "title": "Sign in to EthelPMS",
@@ -96,8 +109,13 @@
     "procurement": "Procurement",
     "finance": "Finance",
     "cashBank": "Cash & Bank",
+    "governance": "Governance & ACSO",
+    "hr": "HR & Staff",
+    "administration": "Administration",
     "assets": "Assets",
     "training": "Training",
+    "travel": "Travel & Missions",
+    "fieldOps": "Field Operations",
     "tasks": "Tasks",
     "risk": "Risk Register",
     "donors": "Donors",
@@ -1344,6 +1362,40 @@
       "stockCreated": "Stock item created successfully",
       "movementRecorded": "Stock movement recorded successfully",
       "lowStock": "Low stock warning"
+    },
+    "warehouses": {
+      "title": "Warehouses",
+      "new": "New Warehouse",
+      "code": "Code",
+      "name": "Name",
+      "location": "Location Address",
+      "activeOnly": "Active Only",
+      "noData": "No warehouses found"
+    },
+    "stockBatches": {
+      "title": "Stock Batches",
+      "batchNumber": "Batch #",
+      "quantity": "Qty Available",
+      "unitCost": "Unit Cost",
+      "received": "Received",
+      "expiry": "Expiry Date",
+      "expiringOnly": "Expiring Soon Only",
+      "noData": "No stock batches found"
+    },
+    "requisitions": {
+      "title": "Stock Requisitions",
+      "number": "Req #",
+      "lines": "Lines",
+      "noData": "No requisitions found"
+    },
+    "transfers": {
+      "title": "Stock Transfers",
+      "new": "New Transfer",
+      "number": "Transfer #",
+      "from": "From Warehouse",
+      "to": "To Warehouse",
+      "date": "Transfer Date",
+      "noData": "No transfers found"
     }
   },
   "training": {
@@ -1449,6 +1501,93 @@
       "attendanceRecorded": "Attendance recorded successfully",
       "trainerCreated": "Trainer created successfully",
       "materialAdded": "Training material added successfully"
+    }
+  },
+  "travel": {
+    "title": "Travel & Mission Management",
+    "requests": {
+      "title": "Travel Requests",
+      "create": "Create Travel Request",
+      "detail": "Request Detail",
+      "submit": "Submit Request",
+      "approve": "Approve Request",
+      "reject": "Reject Request",
+      "issueAdvance": "Issue Advance",
+      "complete": "Complete Travel",
+      "createButton": "New Travel Request",
+      "new": "New Request",
+      "noData": "No travel requests found"
+    },
+    "perDiem": {
+      "title": "Per Diem Rates",
+      "create": "Create Rate",
+      "detail": "Rate Detail",
+      "new": "New Rate",
+      "noData": "No per diem rates found"
+    },
+    "settlements": {
+      "title": "Expense Settlements",
+      "create": "Create Settlement",
+      "detail": "Settlement Detail",
+      "submit": "Submit Settlement",
+      "approve": "Approve Settlement",
+      "new": "New Settlement",
+      "noData": "No expense settlements found"
+    },
+    "reports": {
+      "title": "Mission Reports",
+      "create": "Create Report",
+      "detail": "Report Detail"
+    },
+    "fields": {
+      "requestNumber": "Request Number",
+      "travelType": "Travel Type",
+      "transportMode": "Transport Mode",
+      "origin": "Origin",
+      "destination": "Destination",
+      "departureDate": "Departure Date",
+      "returnDate": "Return Date",
+      "purpose": "Purpose",
+      "estimatedCost": "Estimated Cost",
+      "advanceAmount": "Advance Amount",
+      "status": "Status"
+    },
+    "status": {
+      "draft": "Draft",
+      "submitted": "Submitted",
+      "approved": "Approved",
+      "advanceIssued": "Advance Issued",
+      "completed": "Completed",
+      "settled": "Settled",
+      "rejected": "Rejected",
+      "cancelled": "Cancelled"
+    },
+    "messages": {
+      "requestCreated": "Travel request created successfully",
+      "requestSubmitted": "Travel request submitted successfully",
+      "requestApproved": "Travel request approved successfully",
+      "requestRejected": "Travel request rejected",
+      "advanceIssued": "Travel advance issued successfully",
+      "settlementCreated": "Expense settlement created successfully",
+      "reportCreated": "Mission report created successfully"
+    },
+    "tabs": {
+      "requests": "Travel Requests",
+      "perDiem": "Per Diem Rates",
+      "settlements": "Expense Settlements",
+      "missionReports": "Mission Reports"
+    },
+    "kpi": {
+      "pending": "Pending Requests",
+      "active": "Active Trips",
+      "unsettled": "Unsettled Trips",
+      "pendingSettlements": "Pending Settlements"
+    },
+    "missionReports": {
+      "new": "New Report",
+      "noData": "No mission reports found",
+      "summary": "Executive Summary",
+      "followUp": "Follow-up Actions"
     }
   },
   "tasks": {
@@ -2064,6 +2203,20 @@
       "procurement": "Procurement",
       "financial": "Financial",
       "other": "Other"
+    },
+    "contracts": {
+      "title": "Contracts",
+      "new": "New Contract",
+      "all": "All Contracts",
+      "expiring": "Expiring Soon",
+      "number": "Contract No.",
+      "counterparty": "Counterparty",
+      "category": "Category",
+      "endDate": "End Date",
+      "value": "Value",
+      "daysLeft": "Days Left",
+      "noData": "No contracts found",
+      "noExpiring": "No contracts expiring within 30 days"
     }
   },
   "feedback": {
@@ -2752,6 +2905,21 @@
       "syncUpdated": "Data sync config updated successfully",
       "syncDeleted": "Data sync config deleted successfully",
       "syncTriggered": "Data sync triggered successfully"
+    },
+    "accountingExport": {
+      "title": "Accounting Export",
+      "subtitle": "Download a date-range ledger export for use with QuickBooks or Peachtree/Sage",
+      "fromDate": "From Date",
+      "toDate": "To Date",
+      "quickbooksDesc": "QuickBooks IIF Export",
+      "iifFormat": "Format: .iif",
+      "iifDescription": "Imports directly into QuickBooks Desktop via File → Utilities → Import",
+      "downloadQuickBooks": "Download QuickBooks (.iif)",
+      "peachtreeDesc": "Peachtree / Sage 50 Export",
+      "csvFormat": "Format: .csv",
+      "csvDescription": "Standard CSV format compatible with Peachtree and Sage 50 accounting software",
+      "downloadPeachtree": "Download Peachtree (.csv)",
+      "dateRequired": "Both From Date and To Date are required"
     }
   }
 }

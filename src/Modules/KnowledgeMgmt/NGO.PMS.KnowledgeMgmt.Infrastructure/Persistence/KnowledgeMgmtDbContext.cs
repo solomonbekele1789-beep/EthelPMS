@@ -19,9 +19,9 @@ public class KnowledgeMgmtDbContext : MultiTenantDbContext, IKnowledgeMgmtDbCont
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.HasDefaultSchema("dashboards");
+        modelBuilder.HasDefaultSchema("knowledge");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(KnowledgeMgmtDbContext).Assembly);
-        modelBuilder.Entity<OutboxMessage>().ToTable("knowledge_outbox_messages");
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

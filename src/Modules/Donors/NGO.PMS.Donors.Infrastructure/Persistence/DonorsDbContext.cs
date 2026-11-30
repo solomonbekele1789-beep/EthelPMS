@@ -25,5 +25,6 @@ public class DonorsDbContext : MultiTenantDbContext, IDonorsDbContext
         modelBuilder.HasDefaultSchema("donors");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(DonorsDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

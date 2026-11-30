@@ -46,6 +46,24 @@
     <Project Path="src/Modules/CashBank/NGO.PMS.CashBank.Domain/NGO.PMS.CashBank.Domain.csproj" />
     <Project Path="src/Modules/CashBank/NGO.PMS.CashBank.Infrastructure/NGO.PMS.CashBank.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Governance/">
+    <Project Path="src/Modules/Governance/NGO.PMS.Governance.API/NGO.PMS.Governance.API.csproj" />
+    <Project Path="src/Modules/Governance/NGO.PMS.Governance.Application/NGO.PMS.Governance.Application.csproj" />
+    <Project Path="src/Modules/Governance/NGO.PMS.Governance.Domain/NGO.PMS.Governance.Domain.csproj" />
+    <Project Path="src/Modules/Governance/NGO.PMS.Governance.Infrastructure/NGO.PMS.Governance.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/HR/">
+    <Project Path="src/Modules/HR/NGO.PMS.HR.API/NGO.PMS.HR.API.csproj" />
+    <Project Path="src/Modules/HR/NGO.PMS.HR.Application/NGO.PMS.HR.Application.csproj" />
+    <Project Path="src/Modules/HR/NGO.PMS.HR.Domain/NGO.PMS.HR.Domain.csproj" />
+    <Project Path="src/Modules/HR/NGO.PMS.HR.Infrastructure/NGO.PMS.HR.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Administration/">
+    <Project Path="src/Modules/Administration/NGO.PMS.Administration.API/NGO.PMS.Administration.API.csproj" />
+    <Project Path="src/Modules/Administration/NGO.PMS.Administration.Application/NGO.PMS.Administration.Application.csproj" />
+    <Project Path="src/Modules/Administration/NGO.PMS.Administration.Domain/NGO.PMS.Administration.Domain.csproj" />
+    <Project Path="src/Modules/Administration/NGO.PMS.Administration.Infrastructure/NGO.PMS.Administration.Infrastructure.csproj" />
+  </Folder>
   <Folder Name="/src/Modules/Identity/">
     <Project Path="src/Modules/Identity/NGO.PMS.Identity.API/NGO.PMS.Identity.API.csproj" />
     <Project Path="src/Modules/Identity/NGO.PMS.Identity.Application/NGO.PMS.Identity.Application.csproj" />
@@ -118,6 +136,18 @@
     <Project Path="src/Modules/Training/NGO.PMS.Training.Domain/NGO.PMS.Training.Domain.csproj" />
     <Project Path="src/Modules/Training/NGO.PMS.Training.Infrastructure/NGO.PMS.Training.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Travel/">
+    <Project Path="src/Modules/Travel/NGO.PMS.Travel.API/NGO.PMS.Travel.API.csproj" />
+    <Project Path="src/Modules/Travel/NGO.PMS.Travel.Application/NGO.PMS.Travel.Application.csproj" />
+    <Project Path="src/Modules/Travel/NGO.PMS.Travel.Domain/NGO.PMS.Travel.Domain.csproj" />
+    <Project Path="src/Modules/Travel/NGO.PMS.Travel.Infrastructure/NGO.PMS.Travel.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/FieldOps/">
+    <Project Path="src/Modules/FieldOps/NGO.PMS.FieldOps.API/NGO.PMS.FieldOps.API.csproj" />
+    <Project Path="src/Modules/FieldOps/NGO.PMS.FieldOps.Application/NGO.PMS.FieldOps.Application.csproj" />
+    <Project Path="src/Modules/FieldOps/NGO.PMS.FieldOps.Domain/NGO.PMS.FieldOps.Domain.csproj" />
+    <Project Path="src/Modules/FieldOps/NGO.PMS.FieldOps.Infrastructure/NGO.PMS.FieldOps.Infrastructure.csproj" />
+  </Folder>
   <Folder Name="/src/Modules/Dashboards/">
     <Project Path="src/Modules/Dashboards/NGO.PMS.Dashboards.API/NGO.PMS.Dashboards.API.csproj" />
     <Project Path="src/Modules/Dashboards/NGO.PMS.Dashboards.Application/NGO.PMS.Dashboards.Application.csproj" />
@@ -176,6 +206,9 @@
     <Project Path="tests/NGO.PMS.Feedback.Tests/NGO.PMS.Feedback.Tests.csproj" />
     <Project Path="tests/NGO.PMS.FundAccounting.Tests/NGO.PMS.FundAccounting.Tests.csproj" />
     <Project Path="tests/NGO.PMS.CashBank.Tests/NGO.PMS.CashBank.Tests.csproj" />
+    <Project Path="tests/NGO.PMS.Governance.Tests/NGO.PMS.Governance.Tests.csproj" />
+    <Project Path="tests/NGO.PMS.HR.Tests/NGO.PMS.HR.Tests.csproj" />
+    <Project Path="tests/NGO.PMS.Administration.Tests/NGO.PMS.Administration.Tests.csproj" />
     <Project Path="tests/NGO.PMS.MEAL.Tests/NGO.PMS.MEAL.Tests.csproj" />
     <Project Path="tests/NGO.PMS.Notifications.Tests/NGO.PMS.Notifications.Tests.csproj" />
     <Project Path="tests/NGO.PMS.Participants.Tests/NGO.PMS.Participants.Tests.csproj" />

@@ -103,7 +103,18 @@ public class GlobalExceptionHandler : IExceptionHandler
                     errorDetails = new[] { new ApiError("INVALID_CREDENTIALS", string.IsNullOrWhiteSpace(unauthEx.Message) ? "Authentication required." : unauthEx.Message) }
                 }),
 
-            _ => (
+            OperationCanceledException => (
+                HttpStatusCode.BadRequest,
+                (object)new
+                {
+                    success = false,
+                    code = "REQUEST_CANCELLED",
+                    message = "The request was cancelled.",
+                    detail = "The request was cancelled by the client.",
+                    errorDetails = new[] { new ApiError("REQUEST_CANCELLED", "The request was cancelled.") }
+                }),
+
+        _ => (
                 HttpStatusCode.InternalServerError,
                 (object)new
                 {

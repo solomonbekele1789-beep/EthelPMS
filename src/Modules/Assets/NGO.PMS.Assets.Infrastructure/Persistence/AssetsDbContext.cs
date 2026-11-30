@@ -17,6 +17,11 @@ public class AssetsDbContext : MultiTenantDbContext, IAssetsDbContext
     public DbSet<AssetMaintenance> AssetMaintenances => Set<AssetMaintenance>();
     public DbSet<StockItem> StockItems => Set<StockItem>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+    public DbSet<Warehouse> Warehouses => Set<Warehouse>();
+    public DbSet<StockBatch> StockBatches => Set<StockBatch>();
+    public DbSet<StockRequisition> StockRequisitions => Set<StockRequisition>();
+    public DbSet<StockRequisitionLine> StockRequisitionLines => Set<StockRequisitionLine>();
+    public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     public AssetsDbContext(DbContextOptions<AssetsDbContext> options, ICurrentUserService currentUser)
@@ -27,5 +32,6 @@ public class AssetsDbContext : MultiTenantDbContext, IAssetsDbContext
         modelBuilder.HasDefaultSchema("assets");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AssetsDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.SharedKernel.Persistence;
 using NGO.PMS.Tasks.Application.Abstractions;
 using NGO.PMS.Tasks.Infrastructure.Persistence;
@@ -27,6 +28,7 @@ public static class TasksModuleExtensions
         });
 
         services.AddScoped<ITasksDbContext>(sp => sp.GetRequiredService<TasksDbContext>());
+        services.AddScoped<OutboxWriter<TasksDbContext>>();
 
         return services;
     }

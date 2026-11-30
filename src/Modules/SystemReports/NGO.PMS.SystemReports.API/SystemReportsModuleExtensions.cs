@@ -5,6 +5,7 @@ using NGO.PMS.SystemReports.Application.Abstractions;
 using NGO.PMS.SystemReports.Domain.Abstractions;
 using NGO.PMS.SystemReports.Infrastructure.Persistence;
 using NGO.PMS.SystemReports.Infrastructure.Services;
+using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.SharedKernel.Persistence;
 
 namespace NGO.PMS.SystemReports.API;
@@ -30,6 +31,7 @@ public static class SystemReportsModuleExtensions
         });
 
         services.AddScoped<ISystemReportsDbContext>(sp => sp.GetRequiredService<SystemReportsDbContext>());
+        services.AddScoped<OutboxWriter<SystemReportsDbContext>>();
         services.AddScoped<IReportGenerator, ReportGenerator>();
 
         return services;

@@ -36,5 +36,6 @@ public class ProcurementDbContext : MultiTenantDbContext, IProcurementDbContext
         modelBuilder.HasDefaultSchema("procurement");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ProcurementDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

@@ -18,31 +18,31 @@ export const taskRoutes: Routes = [
         path: 'list',
         loadComponent: () => import('./pages/task-list/task-list.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'tasks.tasks.read' }
+        data: { permission: 'tasks.tasks.read', breadcrumb: 'Tasks' }
       },
       {
         path: 'create',
         loadComponent: () => import('./pages/task-create/task-create.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'tasks.tasks.create' }
+        data: { permission: 'tasks.tasks.create', breadcrumb: 'New Task' }
       },
       {
         path: 'boards/create',
         loadComponent: () => import('./pages/board-create/board-create.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'tasks.boards.create' }
+        data: { permission: 'tasks.boards.create', breadcrumb: 'New Board' }
       },
       {
         path: 'boards/:id',
         loadComponent: () => import('./pages/board-detail/board-detail.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'tasks.boards.read' }
+        data: { permission: 'tasks.boards.read', breadcrumb: 'Board Details' }
       },
       {
         path: ':id',
         loadComponent: () => import('./pages/task-detail/task-detail.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'tasks.tasks.read' }
+        data: { permission: 'tasks.tasks.read', breadcrumb: 'Task Details' }
       }
     ]
   }

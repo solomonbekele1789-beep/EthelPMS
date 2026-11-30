@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NGO.PMS.FundAccounting.Application\NGO.PMS.FundAccounting.Application.csproj" />
+    <ProjectReference Include="..\..\..\Shared\NGO.PMS.Contracts\NGO.PMS.Contracts.csproj" />
   </ItemGroup>
 
   <ItemGroup>

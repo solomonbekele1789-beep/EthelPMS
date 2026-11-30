@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace NGO.PMS.SharedKernel.Outbox;
 
 /// <summary>
@@ -18,4 +20,22 @@ public class OutboxMessage
     public int RetryCount { get; set; }
 
     public bool IsDeadLetter => ProcessedAt == null && RetryCount >= MaxRetries;
+
+    /// <summary>
+    /// Creates an OutboxMessage from an integration event, serializing the payload to JSON.
+    /// Call this from domain event handlers before the DbContext commits.
+    /// </summary>
+    public static OutboxMessage From<TEvent>(TEvent integrationEvent)
+        where TEvent : IIntegrationEvent
+    {
+        var runtimeType = integrationEvent.GetType();
+        return new OutboxMessage
+        {
+            Id            = integrationEvent.EventId,
+            OrganizationId = integrationEvent.OrganizationId,
+            EventType     = runtimeType.AssemblyQualifiedName ?? runtimeType.FullName ?? runtimeType.Name,
+            Payload       = JsonSerializer.Serialize(integrationEvent, runtimeType),
+            CreatedAt     = integrationEvent.OccurredOn,
+        };
+    }
 }

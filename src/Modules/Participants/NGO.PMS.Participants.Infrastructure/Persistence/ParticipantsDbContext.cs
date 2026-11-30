@@ -28,5 +28,6 @@ public class ParticipantsDbContext : MultiTenantDbContext, IParticipantsDbContex
         modelBuilder.HasDefaultSchema("participants");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ParticipantsDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

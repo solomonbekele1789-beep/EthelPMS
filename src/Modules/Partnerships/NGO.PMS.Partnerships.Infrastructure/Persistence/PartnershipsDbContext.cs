@@ -23,5 +23,6 @@ public class PartnershipsDbContext : MultiTenantDbContext, IPartnershipsDbContex
         modelBuilder.HasDefaultSchema("partnerships");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(PartnershipsDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

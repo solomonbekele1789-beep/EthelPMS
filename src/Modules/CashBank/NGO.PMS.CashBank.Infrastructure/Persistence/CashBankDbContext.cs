@@ -24,5 +24,6 @@ public class CashBankDbContext : MultiTenantDbContext, ICashBankDbContext
         modelBuilder.HasDefaultSchema("cashbank");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(CashBankDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

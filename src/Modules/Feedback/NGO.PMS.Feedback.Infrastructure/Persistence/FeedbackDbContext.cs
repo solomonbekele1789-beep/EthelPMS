@@ -19,9 +19,9 @@ public class FeedbackDbContext : MultiTenantDbContext, IFeedbackDbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.HasDefaultSchema("content");
+        modelBuilder.HasDefaultSchema("feedback");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(FeedbackDbContext).Assembly);
-        modelBuilder.Entity<OutboxMessage>().ToTable("feedback_outbox_messages");
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

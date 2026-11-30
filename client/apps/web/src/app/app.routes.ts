@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard, moduleGuard } from '@ethelpms/shared/core';
+import { profileRoute } from '@ethelpms/modules/identity';
 
 export const routes: Routes = [
   // ── Auth pages (auth-layout: centered card) ──────────────────────────
@@ -46,6 +47,14 @@ export const routes: Routes = [
         path: 'module-not-available',
         loadComponent: () => import('./pages/module-not-available/module-not-available.component')
       },
+      {
+        path: 'not-found',
+        loadComponent: () => import('./pages/not-found/not-found.component'),
+        data: { breadcrumb: 'Not Found' }
+      },
+
+      // ── User profile (available to all authenticated users) ──────────
+      profileRoute,
 
       // ── Phase 0A/0B: Identity module ─────────────────────────────────
       {
@@ -125,6 +134,27 @@ export const routes: Routes = [
         loadChildren: () => import('@ethelpms/modules/cash-bank').then(m => m.cashBankRoutes)
       },
 
+      // ── Category A: Governance & ACSO Compliance module ───────────
+      {
+        path: 'governance',
+        canActivate: [moduleGuard('governance')],
+        loadChildren: () => import('@ethelpms/modules/governance').then(m => m.governanceRoutes)
+      },
+
+      // ── Category A: Core HR & Organization Structure module ────────
+      {
+        path: 'hr',
+        canActivate: [moduleGuard('hr')],
+        loadChildren: () => import('@ethelpms/modules/hr').then(m => m.hrRoutes)
+      },
+
+      // ── Category A: Administration Management module ─────────────
+      {
+        path: 'administration',
+        canActivate: [moduleGuard('administration')],
+        loadChildren: () => import('@ethelpms/modules/administration').then(m => m.administrationRoutes)
+      },
+
       // ── Phase 7C: Assets module ──────────────────────────────────────
       {
         path: 'assets',
@@ -137,6 +167,20 @@ export const routes: Routes = [
         path: 'training',
         canActivate: [moduleGuard('training')],
         loadChildren: () => import('@ethelpms/modules/training').then(m => m.trainingRoutes)
+      },
+
+      // ── Category B: Travel & Mission Management module ───────────────
+      {
+        path: 'travel',
+        canActivate: [moduleGuard('travel')],
+        loadChildren: () => import('@ethelpms/modules/travel').then(m => m.travelRoutes)
+      },
+
+      // ── Category B: Field Operations & Offline Sync module ───────────
+      {
+        path: 'field-ops',
+        canActivate: [moduleGuard('field-ops')],
+        loadChildren: () => import('@ethelpms/modules/field-ops').then(m => m.fieldOpsRoutes)
       },
 
       // ── Phase 8B: Tasks module ───────────────────────────────────────
@@ -232,6 +276,6 @@ export const routes: Routes = [
     ]
   },
 
-  // ── Wildcard fallback ────────────────────────────────────────────────
-  { path: '**', redirectTo: 'auth/login' }
+  // ── Wildcard fallback: authenticated unknown URLs → 404, unauthenticated → login
+  { path: '**', redirectTo: 'not-found' }
 ];

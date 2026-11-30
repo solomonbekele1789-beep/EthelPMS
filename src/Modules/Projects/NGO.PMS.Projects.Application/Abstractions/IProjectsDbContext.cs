@@ -19,6 +19,7 @@ public interface IProjectsDbContext
     DbSet<UnitOfMeasurement> UnitsOfMeasurement { get; }
     DbSet<InterventionArea> InterventionAreas { get; }
     DbSet<ProjectInterventionArea> ProjectInterventionAreas { get; }
+    DbSet<Programme> Programmes { get; }
     DbSet<OutboxMessage> OutboxMessages { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

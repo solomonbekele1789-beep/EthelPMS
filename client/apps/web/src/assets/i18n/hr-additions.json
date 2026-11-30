@@ -1,0 +1,48 @@
+{
+  "hr": {
+    "timesheets": {
+      "title": "Timesheets & Effort Allocation",
+      "new": "New Timesheet",
+      "weekPeriod": "Week Period",
+      "employee": "Employee",
+      "totalHours": "Total Hours",
+      "noData": "No timesheets found",
+      "submit": "Submit Timesheet",
+      "approve": "Approve Timesheet",
+      "reject": "Reject Timesheet"
+    },
+    "attendance": {
+      "title": "Attendance Log",
+      "record": "Record Attendance",
+      "date": "Date",
+      "employee": "Employee",
+      "checkIn": "Check In",
+      "checkOut": "Check Out",
+      "workedHours": "Worked Hours",
+      "startDate": "Start Date",
+      "endDate": "End Date",
+      "noData": "No attendance records found"
+    },
+    "payrollExport": {
+      "title": "Payroll Cost Allocation",
+      "subtitle": "Export donor-compliant staff cost allocation based on approved timesheets",
+      "costAllocation": "Staff Cost Allocation Report",
+      "year": "Year",
+      "month": "Month",
+      "downloadCsv": "Download CSV",
+      "noData": "No data available",
+      "selectPeriod": "Select year and month to view allocation data",
+      "summary": "Allocation Summary",
+      "totalEmployees": "Total Employees",
+      "totalProjects": "Total Projects",
+      "totalAllocated": "Total Allocated",
+      "employeeCode": "Employee Code",
+      "employeeName": "Employee Name",
+      "projectCode": "Project Code",
+      "fundCode": "Fund Code",
+      "effortPercentage": "Effort %",
+      "monthlySalary": "Monthly Salary",
+      "allocatedAmount": "Allocated Amount"
+    }
+  }
+}

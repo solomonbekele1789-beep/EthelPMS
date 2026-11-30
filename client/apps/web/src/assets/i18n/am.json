@@ -109,6 +109,7 @@
     "partnerships": "አጣርነርሻፖች",
     "reports": "ሪፖርቶች",
     "importExport": "አስገባ/ላክ",
+    "fieldOps": "ፊልድ ኦፕሬሽን",
     "dashboards": "ዳሽቦርዶች",
     "organizationSettings": "የድርጅት ቀይሮች",
     "orgSettings": "የድርጅት ቅንብሮች"
@@ -1343,6 +1344,46 @@
       "stockCreated": "የክምችት ዕቃ በተሳካ ሁኔታ ተፈጥሯል",
       "movementRecorded": "የክምችት እንቅስቃሴ በተሳካ ሁኔታ ተመዝግቧል",
       "lowStock": "የክምችት ማስጠንቀቂያ"
+    },
+    "warehouses": {
+      "title": "መጋዘኖች",
+      "new": "አዲስ መጋዘን",
+      "code": "ኮድ",
+      "name": "ስም",
+      "location": "አድራሻ",
+      "activeOnly": "ንቁ ብቻ",
+      "noData": "መጋዘን አልተገኘም"
+    },
+    "stockBatches": {
+      "title": "የክምችት ቡድኖች",
+      "batchNumber": "የቡድን ቁጥር",
+      "quantity": "መጠን",
+      "unitCost": "ዋጋ",
+      "received": "የተቀበለበት",
+      "expiry": "የሚጠፋበት",
+      "expiringOnly": "ሊጠፉ ብቻ",
+      "noData": "ቡድን አልተገኘም",
+      "ok": "ጥሩ",
+      "expiringSoon": "ሊጠፋ",
+      "expired": "ጠፍቷል"
+    },
+    "requisitions": {
+      "title": "ጥያቄዎች",
+      "number": "ቁጥር",
+      "warehouse": "መጋዘን",
+      "status": "ሁኔታ",
+      "lines": "ወጪዎች",
+      "approve": "ፍቀድ",
+      "noData": "ጥያቄ አልተገኘም"
+    },
+    "transfers": {
+      "title": "ዝውውሮች",
+      "number": "ቁጥር",
+      "from": "ከ",
+      "to": "ወደ",
+      "status": "ሁኔታ",
+      "date": "ቀን",
+      "noData": "ዝውውር አልተገኘም"
     }
   },
   "training": {
@@ -2063,6 +2104,20 @@
       "procurement": "ግዢ",
       "financial": "ፋይናንስ",
       "other": "ሌላ"
+    },
+    "contracts": {
+      "title": "ውሎች",
+      "new": "አዲስ ውል",
+      "all": "ሁሉም ውሎች",
+      "expiring": "ሊያልቅ ያለ",
+      "number": "የውል ቁጥር",
+      "counterparty": "አካሄደ ወገን",
+      "category": "ምድብ",
+      "endDate": "የማብቂያ ቀን",
+      "value": "ዋጋ",
+      "daysLeft": "ቀሪ ቀናት",
+      "noData": "ውል አልተገኘም",
+      "noExpiring": "ሊያልቁ ምንም ውሎች የሉም"
     }
   },
   "feedback": {
@@ -2651,6 +2706,42 @@
       "reportShared": "ሪፖርት በተሳካ ሁኔታ ተጋርቷል"
     }
   },
+  "travel": {
+    "title": "ጉዞ እና ተልዕኮ አስተዳደር",
+    "requests": {
+      "title": "የጉዞ ጥያቄዎች",
+      "new": "አዲስ ጥያቄ",
+      "noData": "የጉዞ ጥያቄ አልተገኘም"
+    },
+    "perDiem": {
+      "title": "የዕለት አበል",
+      "new": "አዲስ ዋጋ",
+      "noData": "የዕለት አበል ዋጋ አልተገኘም"
+    },
+    "settlements": {
+      "title": "የወጪ ሂሳብ ማስተካከያ",
+      "new": "አዲስ ማስተካከያ",
+      "noData": "ማስተካከያ አልተገኘም"
+    },
+    "missionReports": {
+      "new": "አዲስ ሪፖርት",
+      "noData": "የተልዕኮ ሪፖርት አልተገኘም",
+      "summary": "ማጠቃለያ",
+      "followUp": "ቀጣይ እርምጃዎች"
+    },
+    "tabs": {
+      "requests": "የጉዞ ጥያቄዎች",
+      "perDiem": "የዕለት አበል",
+      "settlements": "የወጪ ማስተካከያ",
+      "missionReports": "የተልዕኮ ሪፖርቶች"
+    },
+    "kpi": {
+      "pending": "በመጠባበቅ ላይ",
+      "active": "ንቁ ጉዞዎች",
+      "unsettled": "ያልተወራሩ",
+      "pendingSettlements": "ያልተፈቱ ማስተካከያዎች"
+    }
+  },
   "importExport": {
     "title": "ዝውውር",
     "importTemplates": {
@@ -2751,6 +2842,21 @@
       "syncUpdated": "የማመሳሰል ውቅር በተሳካ ሁኔታ ተዘምኗል",
       "syncDeleted": "የማመሳሰል ውቅር በተሳካ ሁኔታ ተሰርዟል",
       "syncTriggered": "ማመሳሰል በተሳካ ሁኔታ ተጀምሯል"
+    },
+    "accountingExport": {
+      "title": "የሂሳብ ወጤት",
+      "subtitle": "ለ QuickBooks ወይም Peachtree/Sage ማውጫ አውርድ",
+      "fromDate": "ከ ቀን",
+      "toDate": "እስከ ቀን",
+      "quickbooksDesc": "QuickBooks IIF ማውጫ",
+      "iifFormat": "ቅርጸት: .iif",
+      "iifDescription": "ቀጥታ ወደ QuickBooks Desktop ያስገባ",
+      "downloadQuickBooks": "QuickBooks አውርድ (.iif)",
+      "peachtreeDesc": "Peachtree / Sage 50 ማውጫ",
+      "csvFormat": "ቅርጸት: .csv",
+      "csvDescription": "ለ Peachtree እና Sage 50 ተስማሚ CSV ቅርጸት",
+      "downloadPeachtree": "Peachtree አውርድ (.csv)",
+      "dateRequired": "ሁለቱም ቀናት ያስፈልጋሉ"
     }
   }
 }

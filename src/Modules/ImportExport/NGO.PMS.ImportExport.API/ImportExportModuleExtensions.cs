@@ -5,6 +5,7 @@ using NGO.PMS.ImportExport.Application.Abstractions;
 using NGO.PMS.ImportExport.Domain.Abstractions;
 using NGO.PMS.ImportExport.Infrastructure.Persistence;
 using NGO.PMS.ImportExport.Infrastructure.Services;
+using NGO.PMS.SharedKernel.Outbox;
 
 namespace NGO.PMS.ImportExport.API;
 
@@ -28,6 +29,7 @@ public static class ImportExportModuleExtensions
         });
 
         services.AddScoped<IImportExportDbContext>(sp => sp.GetRequiredService<ImportExportDbContext>());
+        services.AddScoped<OutboxWriter<ImportExportDbContext>>();
         services.AddScoped<IImportProcessor, CsvImportProcessor>();
         services.AddScoped<IExportProcessor, CsvExportProcessor>();
 

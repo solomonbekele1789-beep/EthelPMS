@@ -15,6 +15,8 @@ public class PlanningDbContext : MultiTenantDbContext, IPlanningDbContext
     public DbSet<DipItem> DipItems => Set<DipItem>();
     public DbSet<DipMilestone> DipMilestones => Set<DipMilestone>();
     public DbSet<PlanningConfiguration> PlanningConfigurations => Set<PlanningConfiguration>();
+    public DbSet<StrategicPlan> StrategicPlans => Set<StrategicPlan>();
+    public DbSet<StrategicObjective> StrategicObjectives => Set<StrategicObjective>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     public PlanningDbContext(
@@ -27,5 +29,6 @@ public class PlanningDbContext : MultiTenantDbContext, IPlanningDbContext
         modelBuilder.HasDefaultSchema("planning");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(PlanningDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

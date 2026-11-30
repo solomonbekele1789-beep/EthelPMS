@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.Risk.Application.Abstractions;
 using NGO.PMS.Risk.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.SharedKernel.Persistence;
 
 namespace NGO.PMS.Risk.API;
@@ -28,6 +29,7 @@ public static class RiskModuleExtensions
         });
 
         services.AddScoped<IRiskDbContext>(sp => sp.GetRequiredService<RiskDbContext>());
+        services.AddScoped<OutboxWriter<RiskDbContext>>();
 
         return services;
     }

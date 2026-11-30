@@ -25,6 +25,8 @@ export class FormFieldComponent {
 
   get errorMessage(): string {
     if (!this.control?.errors) return '';
+    // Server-side error (highest priority — most specific)
+    if (this.control.errors['serverError']) return this.control.errors['serverError'];
     if (this.control.errors['required']) return `${this.label} is required`;
     if (this.control.errors['email']) return 'Invalid email address';
     if (this.control.errors['minlength']) {
@@ -35,6 +37,10 @@ export class FormFieldComponent {
       const max = this.control.errors['maxlength'].requiredLength;
       return `Maximum ${max} characters`;
     }
+    if (this.control.errors['pattern']) return `Invalid format`;
+    if (this.control.errors['min']) return `Minimum value is ${this.control.errors['min'].min}`;
+    if (this.control.errors['max']) return `Maximum value is ${this.control.errors['max'].max}`;
+    if (this.control.errors['passwordMismatch']) return 'Passwords do not match';
     if (this.control.errors['custom']) return this.control.errors['custom'];
     return 'Invalid value';
   }

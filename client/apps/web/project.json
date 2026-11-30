@@ -29,8 +29,14 @@
             "glob": "**/*",
             "input": "apps/web/src/assets",
             "output": "assets"
+          },
+          {
+            "glob": "manifest.webmanifest",
+            "input": "apps/web/src",
+            "output": "/"
           }
         ],
+        "serviceWorker": "apps/web/ngsw-config.json",
         "styles": [
           "apps/web/src/styles.scss"
         ],

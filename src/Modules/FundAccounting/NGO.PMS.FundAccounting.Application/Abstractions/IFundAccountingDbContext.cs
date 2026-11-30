@@ -15,6 +15,8 @@ public interface IFundAccountingDbContext
     DbSet<Budget> Budgets { get; }
     DbSet<BudgetLine> BudgetLines { get; }
     DbSet<BudgetRevision> BudgetRevisions { get; }
+    DbSet<PayableBill> PayableBills { get; }
+    DbSet<ReceivableInvoice> ReceivableInvoices { get; }
     DbSet<OutboxMessage> OutboxMessages { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);

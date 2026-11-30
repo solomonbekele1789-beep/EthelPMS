@@ -5,7 +5,8 @@ using NGO.PMS.SharedKernel.Domain;
 namespace NGO.PMS.SharedKernel.Persistence;
 
 /// <summary>
-/// Dispatches domain events via MediatR after SaveChanges succeeds.
+/// Dispatches domain events via MediatR BEFORE SaveChanges commits, so that any
+/// outbox messages added by handlers are persisted in the same transaction.
 /// Events are collected from all BaseEntity instances in the change tracker.
 /// </summary>
 public class DomainEventDispatchInterceptor : SaveChangesInterceptor
@@ -15,9 +16,9 @@ public class DomainEventDispatchInterceptor : SaveChangesInterceptor
     public DomainEventDispatchInterceptor(IMediator mediator)
         => _mediator = mediator;
 
-    public override async ValueTask<int> SavedChangesAsync(
-        SaveChangesCompletedEventData eventData,
-        int result,
+    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+        DbContextEventData eventData,
+        InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
         var dbContext = eventData.Context;

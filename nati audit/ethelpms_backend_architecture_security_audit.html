@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EthelPMS Backend Architecture &amp; Security Audit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* Utilitarian · Engineering & Security Audit · Answer-first split hero · Verdict -> Scorecard -> Security -> Architecture -> Nonsense/Dead Code -> Stubs & Data Integrity -> Testing/Ops -> Remediation · Space Grotesk + IBM Plex Sans + IBM Plex Mono · Crisp white (#FFFFFF) with slate ink (#111827), crimson risk accent (#B91C1C / #991B1B), cobalt metric accent (#1D4ED8 / #1E40AF) · 0px radius · Emphasis moment: 4.8/10 readiness score · Signature element: 10-criteria scorecard & horizontal bar chart · Charts: horizontal criterion bar chart + grouped command-vs-validator gap chart */
+
+:root {
+  --paper: #FFFFFF;
+  --ink: #111827;
+  --ink2: #374151;
+  --mute: #4B5563;
+  --hair: #D1D5DB;
+  --accent: #B91C1C;
+  --accent-text: #991B1B;
+  --accent-2: #1D4ED8;
+  --accent-2-text: #1E40AF;
+  --band: #F3F4F6;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 16px;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  padding: 64px clamp(24px, 10.4vw, 112px) 92px;
+  background: var(--paper);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+}
+
+.col-12 { grid-column: 1 / -1; }
+.col-8  { grid-column: 1 / span 8; }
+.col-7  { grid-column: 1 / span 7; }
+.col-5  { grid-column: 8 / span 5; }
+.col-4  { grid-column: 1 / span 4; }
+.col-8-r { grid-column: 5 / -1; }
+
+@media (max-width: 900px) {
+  .col-8, .col-7, .col-5, .col-4, .col-8-r { grid-column: 1 / -1; }
+}
+
+.sec { margin-top: 68px; padding-top: 28px; border-top: 1px solid var(--hair); }
+.sec-tight { margin-top: 52px; padding-top: 24px; border-top: 1px solid var(--hair); }
+
+h1 {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: clamp(36px, 4.2vw, 52px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  margin: 0 0 18px;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+h2 {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: clamp(24px, 2.5vw, 32px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  margin: 0 0 16px;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+h3 {
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 24px 0 8px;
+  color: var(--ink);
+}
+
+p {
+  margin: 0 0 16px;
+  color: var(--ink2);
+  max-width: 68ch;
+}
+
+.deck {
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--ink2);
+  max-width: 64ch;
+  margin: 0 0 20px;
+}
+
+/* Hero Split */
+.hero-split {
+  align-items: end;
+  padding-bottom: 36px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.emphasis-block {
+  text-align: right;
+  padding-bottom: 6px;
+}
+
+@media (max-width: 900px) {
+  .emphasis-block { text-align: left; margin-top: 20px; }
+}
+
+.emphasis-num {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: clamp(56px, 6vw, 72px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.emphasis-sub {
+  font-size: 14px;
+  color: var(--mute);
+  margin-top: 8px;
+  max-width: 30ch;
+  margin-left: auto;
+}
+
+@media (max-width: 900px) {
+  .emphasis-sub { margin-left: 0; }
+}
+
+/* Inline Metric Strip (open, hairline-separated, 0 cards) */
+.metric-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 28px;
+}
+
+@media (max-width: 760px) {
+  .metric-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.metric-item {
+  border-top: 1px solid var(--hair);
+  padding-top: 12px;
+}
+
+.metric-val {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 24px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.metric-val.risk { color: var(--accent-text); }
+.metric-val.ok { color: var(--accent-2-text); }
+
+.metric-label {
+  font-size: 13px;
+  color: var(--mute);
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+/* Inline code */
+code {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 13.5px;
+  color: var(--ink);
+  background: #F3F4F6;
+  padding: 1px 5px;
+}
+
+/* Open Tables (max 3) */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 20px 0 12px;
+  font-size: 14.5px;
+}
+
+thead th {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  color: var(--mute);
+  padding: 10px 12px 10px 0;
+  border-bottom: 2px solid var(--ink);
+  vertical-align: bottom;
+}
+
+tbody td {
+  padding: 12px 12px 12px 0;
+  border-bottom: 1px solid var(--hair);
+  color: var(--ink2);
+  vertical-align: top;
+}
+
+tbody td.num, thead th.num {
+  font-family: 'IBM Plex Mono', monospace;
+  text-align: right;
+  white-space: nowrap;
+  padding-right: 16px;
+}
+
+tbody td.crit { color: var(--accent-text); font-weight: 600; white-space: nowrap; }
+tbody td.warn { color: #92400E; font-weight: 600; white-space: nowrap; }
+tbody td.pass { color: #065F46; font-weight: 600; white-space: nowrap; }
+
+/* Multi-column open lists */
+.cols-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 36px;
+  margin-top: 16px;
+}
+
+.cols-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px 32px;
+  margin-top: 16px;
+}
+
+@media (max-width: 820px) {
+  .cols-2, .cols-3 { grid-template-columns: 1fr; }
+}
+
+.open-col {
+  border-top: 1px solid var(--hair);
+  padding-top: 14px;
+}
+
+.open-col h3 { margin-top: 0; }
+
+ul.clean {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--ink2);
+}
+
+ul.clean li {
+  margin-bottom: 10px;
+  max-width: 66ch;
+}
+
+/* Full-bleed band (max 1) */
+.full-band {
+  margin: 68px calc(-1 * clamp(24px, 10.4vw, 112px)) 0;
+  padding: 44px clamp(24px, 10.4vw, 112px);
+  background: var(--band);
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+
+/* Pull quote / verdict callout */
+.verdict-quote {
+  margin: 28px 0 8px;
+  padding-left: 20px;
+  border-left: 3px solid var(--accent);
+  font-size: 20px;
+  line-height: 1.45;
+  color: var(--ink);
+  max-width: 58ch;
+  font-weight: 500;
+}
+
+/* Figures & SVGs */
+figure {
+  margin: 28px 0 12px;
+  padding: 0;
+}
+
+.fig-title {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 12px;
+  line-height: 1.3;
+}
+
+figcaption {
+  font-size: 13px;
+  color: var(--mute);
+  margin-top: 10px;
+  line-height: 1.45;
+}
+
+svg { display: block; width: 100%; height: auto; }
+</style>
+</head>
+<body>
+
+<header class="grid hero-split">
+  <div class="col-7">
+    <h1>Clean Modular Skeleton, Unsafe Multi-Tenant Runtime</h1>
+    <p class="deck">Backend audit of the EthelPMS (.NET 10 Modular Monolith, 25 modules, 1,894 C# files, 92 controllers) as of November 2026. The project maintains strict compile-time Clean Architecture boundaries, but six systemic runtime flaws block production deployment.</p>
+  </div>
+  <div class="col-5 emphasis-block">
+    <div class="emphasis-num">4.8 / 10</div>
+    <div class="emphasis-sub">Weighted backend readiness score across 10 audit criteria (0 critical blockers allowed for production).</div>
+  </div>
+</header>
+
+<section class="grid" style="margin-top: 28px;">
+  <div class="col-12">
+    <p>EthelPMS is structurally ambitious: 25 domain modules under <code>src/Modules/</code>, zero cross-module <code>.csproj</code> leaks, parameterized SQL throughout, and proper <code>decimal</code> financial math with balanced double-entry checks in <code>JournalEntry.Post()</code>. However, deep static inspection reveals that critical runtime guardrails—multi-tenant isolation, subscription module gating, database schema evolution, file storage, event delivery, and audit privacy—are either fail-open, half-wired, or placeholder stubs.</p>
+    <div class="metric-strip">
+      <div class="metric-item">
+        <div class="metric-val risk">53 / 92</div>
+        <div class="metric-label">Controllers (58%) bypassing <code>ModuleAccessMiddleware</code></div>
+      </div>
+      <div class="metric-item">
+        <div class="metric-val risk">56 / 57</div>
+        <div class="metric-label">Integration events (98%) defined but never consumed</div>
+      </div>
+      <div class="metric-item">
+        <div class="metric-val risk">0</div>
+        <div class="metric-label">EF Core migrations &amp; optimistic concurrency tokens</div>
+      </div>
+      <div class="metric-item">
+        <div class="metric-val ok">0</div>
+        <div class="metric-label">Cross-module <code>.csproj</code> leaks or raw SQL interpolations</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec grid">
+  <div class="col-12">
+    <h2>Ten Criteria Define the Backend Audit Baseline</h2>
+    <p>Each criterion below was evaluated directly against the repository's Host, SharedKernel, DbUp SQL scripts, 25 domain modules, and 27 test projects. Security, multi-tenancy, and persistence carry the highest weight because EthelPMS handles multi-organization NGO grant funds, procurement, and beneficiary data.</p>
+
+    <figure>
+      <div class="fig-title">Security, multi-tenancy, and database evolution drag readiness below production threshold</div>
+      <svg viewBox="0 0 700 450" role="img" aria-label="Horizontal bar chart of EthelPMS backend scores across 10 audit criteria">
+        <!-- Gridlines -->
+        <line x1="250" y1="24" x2="250" y2="412" stroke="#D1D5DB" stroke-width="1"/>
+        <line x1="330" y1="24" x2="330" y2="412" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="410" y1="24" x2="410" y2="412" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="490" y1="24" x2="490" y2="412" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="570" y1="24" x2="570" y2="412" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="650" y1="24" x2="650" y2="412" stroke="#D1D5DB" stroke-width="1"/>
+        <!-- Production bar line at 7.5 (250 + 7.5*40 = 550) -->
+        <line x1="550" y1="18" x2="550" y2="412" stroke="#1D4ED8" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <text x="550" y="13" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#1E40AF">Target 7.5</text>
+
+        <!-- Rows (10 rows, 38px step) -->
+        <g font-family="IBM Plex Sans, sans-serif" font-size="14" fill="#111827">
+          <text x="238" y="48" text-anchor="end">Clean Architecture &amp; Boundaries</text>
+          <rect x="250" y="34" width="320" height="20" fill="#1D4ED8"/>
+          <text x="580" y="49" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#111827">8.0</text>
+
+          <text x="238" y="86" text-anchor="end">Domain Modeling &amp; Financial Math</text>
+          <rect x="250" y="72" width="260" height="20" fill="#1D4ED8"/>
+          <text x="520" y="87" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#111827">6.5</text>
+
+          <text x="238" y="124" text-anchor="end">API Design &amp; Exception Handling</text>
+          <rect x="250" y="110" width="240" height="20" fill="#4B5563"/>
+          <text x="500" y="125" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#111827">6.0</text>
+
+          <text x="238" y="162" text-anchor="end">Input Validation &amp; CQRS Hygiene</text>
+          <rect x="250" y="148" width="200" height="20" fill="#4B5563"/>
+          <text x="460" y="163" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#111827">5.0</text>
+
+          <text x="238" y="200" text-anchor="end">Observability, Logging &amp; Ops</text>
+          <rect x="250" y="186" width="180" height="20" fill="#4B5563"/>
+          <text x="440" y="201" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#111827">4.5</text>
+
+          <text x="238" y="238" text-anchor="end">Testing &amp; Verification Depth</text>
+          <rect x="250" y="224" width="160" height="20" fill="#B91C1C"/>
+          <text x="420" y="239" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#991B1B">4.0</text>
+
+          <text x="238" y="276" text-anchor="end">Feature Completeness (No Stubs)</text>
+          <rect x="250" y="262" width="160" height="20" fill="#B91C1C"/>
+          <text x="420" y="277" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#991B1B">4.0</text>
+
+          <text x="238" y="314" text-anchor="end">Database, Migrations &amp; Concurrency</text>
+          <rect x="250" y="300" width="140" height="20" fill="#B91C1C"/>
+          <text x="400" y="315" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#991B1B">3.5</text>
+
+          <text x="238" y="352" text-anchor="end">Security, Auth &amp; Privacy</text>
+          <rect x="250" y="338" width="140" height="20" fill="#B91C1C"/>
+          <text x="400" y="353" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#991B1B">3.5</text>
+
+          <text x="238" y="390" text-anchor="end">Multi-Tenancy &amp; Event Isolation</text>
+          <rect x="250" y="376" width="120" height="20" fill="#B91C1C"/>
+          <text x="380" y="391" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#991B1B">3.0</text>
+        </g>
+
+        <!-- X-axis ticks -->
+        <g font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#4B5563" text-anchor="middle">
+          <text x="250" y="434">0</text>
+          <text x="330" y="434">2</text>
+          <text x="410" y="434">4</text>
+          <text x="490" y="434">6</text>
+          <text x="570" y="434">8</text>
+          <text x="650" y="434">10</text>
+        </g>
+      </svg>
+      <figcaption>Scores out of 10 based on static audit of EthelPMS backend (src/Host, src/Shared, 25 modules, 27 test projects). Red bars indicate production-blocking criteria below 4.5.</figcaption>
+    </figure>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Criterion</th>
+          <th class="num">Score</th>
+          <th>Status</th>
+          <th>Primary Gap or Problem Found</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. Multi-Tenancy &amp; Isolation</strong></td>
+          <td class="num">3.0 / 10</td>
+          <td class="crit">Blocker</td>
+          <td>Fail-open global query filter when <code>OrganizationId == Guid.Empty</code>; 16/24 RLS scripts lack <code>FORCE ROW LEVEL SECURITY</code>; 53/92 controllers bypass <code>ModuleAccessMiddleware</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>2. Security, Auth &amp; Privacy</strong></td>
+          <td class="num">3.5 / 10</td>
+          <td class="crit">Blocker</td>
+          <td>Path traversal in <code>LocalFileStorageService</code>; <code>User.PasswordHash</code> written raw to <code>audit.audit_logs</code>; 6-hour JWT lifetime; unenforced CSRF; broken <code>__Host-refresh-token</code> path.</td>
+        </tr>
+        <tr>
+          <td><strong>3. Database &amp; Concurrency</strong></td>
+          <td class="num">3.5 / 10</td>
+          <td class="crit">Blocker</td>
+          <td>0 EF Core migrations (dev-only <code>CreateTablesAsync</code>); <code>cashbank</code> schema missing from <code>0001_create_schemas.sql</code>; 0 optimistic concurrency tokens across financial tables.</td>
+        </tr>
+        <tr>
+          <td><strong>4. Feature Completeness</strong></td>
+          <td class="num">4.0 / 10</td>
+          <td class="crit">Blocker</td>
+          <td>5 stub/placeholder services (CSV import/export, PDF/Excel/Word reports, SystemReports generator); <code>LogNotificationSender</code> only logs; local disk file storage inside <code>bin/</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>5. Testing &amp; Verification</strong></td>
+          <td class="num">4.0 / 10</td>
+          <td class="warn">High Risk</td>
+          <td>406 total tests across 1,894 files; only 4 API integration tests (where <code>/health</code> accepts 503); <code>ModuleDependencyTests</code> has a broken regex (literal <code>\x08</code> backspace) and omits <code>CashBank</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>6. Observability &amp; Ops</strong></td>
+          <td class="num">4.5 / 10</td>
+          <td class="warn">High Risk</td>
+          <td>Double Serilog console + dual file logging; missing <code>UseForwardedHeaders()</code> breaks IP rate limiting behind proxies; no HTTPS redirection/HSTS/security headers; <code>NU1902/NU1903</code> suppressed.</td>
+        </tr>
+        <tr>
+          <td><strong>7. Input Validation &amp; CQRS</strong></td>
+          <td class="num">5.0 / 10</td>
+          <td class="warn">Medium</td>
+          <td>Only 107 FluentValidation validators for 279 commands (38%); <code>CashBank</code> has 0 validators; <code>Program.cs</code> scans <code>AppDomain</code> before loading module assemblies.</td>
+        </tr>
+        <tr>
+          <td><strong>8. API Design &amp; Errors</strong></td>
+          <td class="num">6.0 / 10</td>
+          <td class="warn">Medium</td>
+          <td>Clean <code>GlobalExceptionHandler</code>, but inconsistent routing (<code>api/kb/*</code> lacks <code>/v1/</code>), root <code>/</code> redirects to disabled Swagger in production, and uncached DB hits in <code>PermissionService</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>9. Domain &amp; Financial Math</strong></td>
+          <td class="num">6.5 / 10</td>
+          <td class="pass">Solid</td>
+          <td>Zero <code>float</code>/<code>double</code> in money entities and strict <code>TotalDebit == TotalCredit</code> check on posting, but missing concurrency locks and cross-module CashBank-to-GL integration.</td>
+        </tr>
+        <tr>
+          <td><strong>10. Clean Architecture</strong></td>
+          <td class="num">8.0 / 10</td>
+          <td class="pass">Strong</td>
+          <td>Strict 4-layer separation across all 25 modules with 0 cross-module <code>.csproj</code> violations, undercut by 56/57 unused integration events and an unwired Outbox/Inbox pipeline.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="sec grid">
+  <div class="col-4">
+    <h2>Critical Security and Multi-Tenancy Flaws</h2>
+    <p>Six verified defects allow cross-tenant data leakage, arbitrary file access, or credential exposure in audit logs.</p>
+  </div>
+  <div class="col-8-r">
+    <h3>1. Fail-Open Multi-Tenant Query Filter</h3>
+    <p>In <code>src/Shared/NGO.PMS.SharedKernel/Persistence/MultiTenantDbContext.cs</code>, the global query filter compiles to <code>CurrentOrganizationId == Guid.Empty || e.OrganizationId == CurrentOrganizationId</code>. Whenever a request runs unauthenticated, via Hangfire background jobs, or with a missing tenant claim, EF Core returns rows from <strong>every organization in the database</strong>. Compounding this, <code>0031_identity_rls_policies_auth_fix.sql</code> makes <code>identity.users</code> and <code>identity.roles</code> RLS fail-open and sets <code>identity.user_roles</code> to <code>USING (true)</code>.</p>
+
+    <h3>2. Row-Level Security Is Bypassed by the App User</h3>
+    <p>Only 8 of 24 RLS scripts include <code>FORCE ROW LEVEL SECURITY</code>. Because PostgreSQL table owners and superusers bypass RLS unless forced—and <code>0002_create_database_roles.sql</code> notes the app connects as the Supabase <code>postgres</code> user (or <code>ethelpms_admin</code> in Docker)—database-level RLS is ineffective on two-thirds of the schemas. The restricted roles created in <code>0002_create_database_roles.sql</code> (<code>ethelpms_audit_writer</code>, <code>ethelpms_reference_reader</code>) are never used by any connection string.</p>
+
+    <h3>3. Path Traversal &amp; Ephemeral Disk Storage</h3>
+    <p><code>LocalFileStorageService.cs</code> builds upload paths via <code>Path.Combine(_basePath, $"{Guid.NewGuid():N}_{fileName}")</code> without calling <code>Path.GetFileName()</code>, and downloads via <code>storageUrl.Replace("local://", "")</code> without canonical path containment checks. Any <code>../</code> traversal can read or overwrite arbitrary files. Files are also saved under <code>AppContext.BaseDirectory/storage/documents</code>—inside the build output directory that gets wiped on every container redeploy.</p>
+
+    <h3>4. Password Hashes Leaked Into Audit Logs</h3>
+    <p><code>User</code> inherits from <code>AuditableEntity</code> and exposes <code>PasswordHash</code>. <code>AuditSaveChangesInterceptor</code> in <code>src/Host/NGO.PMS.API/Audit/AuditConfiguration.cs</code> serializes all added and modified properties directly into <code>audit.audit_logs.old_values</code> and <code>new_values</code> with zero redaction. Furthermore, <code>_auditEntries</code> is stored as a mutable instance field on a scoped interceptor shared across all 25 DbContexts, and <code>SaveChangesFailedAsync</code> is never overridden—so failed saves leave stale entries in memory and nested saves overwrite each other.</p>
+
+    <h3>5. Broken Cookie Security &amp; Unenforced CSRF</h3>
+    <p><code>AuthController.Login</code> sets <code>HttpOnly</code> cookies for web clients <em>and simultaneously</em> returns raw <code>accessToken</code> and <code>refreshToken</code> in the JSON response body, defeating HttpOnly XSS protection. Worse, <code>__Host-refresh-token</code> sets <code>Path = "/api/v1/auth"</code>, which violates RFC 6265bis (<code>__Host-</code> cookies MUST use <code>Path = "/"</code> and <code>Secure = true</code>) causing modern browsers to silently drop the cookie. <code>Program.cs</code> registers Antiforgery and <code>AuthController</code> issues <code>XSRF-TOKEN</code>, yet neither <code>UseAntiforgery()</code> nor <code>[ValidateAntiForgeryToken]</code> is enforced on any endpoint. Finally, <code>AccessTokenExpirationMinutes</code> is set to <code>360</code> (6 hours), and <code>PermissionAuthorizationHandler</code> trusts JWT permission claims without checking revocations for the entire 6-hour window.</p>
+  </div>
+</section>
+
+<section class="sec grid">
+  <div class="col-12">
+    <h2>Architecture Gaps: Unmapped Routes, Broken CashBank, and Zero Migrations</h2>
+    <p>Even where clean patterns were designed, partial rollouts left large portions of the API unguarded or non-functional on a fresh database.</p>
+
+    <div class="cols-3">
+      <div class="open-col">
+        <h3>58% of Controllers Bypass Module Gating</h3>
+        <p><code>ModuleAccessMiddleware</code> matches only the third URL segment against a hardcoded dictionary. Exactly <strong>53 of 92 controllers</strong> use unmapped prefixes—including <code>cash-bank</code>, <code>supplier-invoices</code>, <code>payment-requests</code>, <code>chart-of-accounts</code>, <code>fund-codes</code>, <code>sub-grantees</code>, <code>disbursements</code>, <code>import-jobs</code>, <code>task-boards</code>, and <code>training-programs</code>. Two KnowledgeMgmt controllers (<code>api/kb/articles</code>, <code>api/kb/categories</code>) omit <code>/v1/</code> entirely. Disabling a module in a tenant's subscription does not block these endpoints.</p>
+      </div>
+      <div class="open-col">
+        <h3>CashBank Is Half-Wired</h3>
+        <p>The <code>CashBank</code> module is registered in <code>Program.cs</code>, yet <code>0001_create_schemas.sql</code> never creates the <code>cashbank</code> schema—so startup table creation fails on a fresh DB. It also has no RLS policy script, no permission seed script (making its <code>[RequirePermission("cashbank.*")]</code> endpoints unreachable to non-SuperAdmins), no entry in <code>ModuleAccessMiddleware</code>, no entry in <code>ModuleDependencyTests</code>, and zero FluentValidation validators.</p>
+      </div>
+      <div class="open-col">
+        <h3>No Production Schema Evolution</h3>
+        <p>There are <strong>0 EF Core migrations</strong> in the repository. <code>Program.cs</code> runs DbUp and <code>IRelationalDatabaseCreator.CreateTablesAsync()</code> exclusively inside <code>if (app.Environment.IsDevelopment())</code>. Production deployments have no migration runner, and even in development, <code>HasTablesAsync()</code> skips schema updates whenever a module already has at least one table—meaning new columns or tables are silently ignored.</p>
+      </div>
+    </div>
+
+    <div class="verdict-quote">Scanning <code>AppDomain.CurrentDomain.GetAssemblies()</code> in <code>Program.cs</code> lines 88–108 runs before module registration—any lazily loaded module assembly risks silently dropping its MediatR handlers, validators, and AutoMapper profiles.</div>
+  </div>
+</section>
+
+<section class="full-band">
+  <div class="grid">
+    <div class="col-12">
+      <h2>The "Nonsense" &amp; Dead-Code Inventory</h2>
+      <p>These are architectural artifacts that look sophisticated on paper, consume CPU or developer attention, yet actively do nothing, contradict each other, or contain silent bugs.</p>
+      <div class="cols-2">
+        <div class="open-col">
+          <h3>Dead Distributed Outbox Machinery</h3>
+          <ul class="clean">
+            <li><strong>56 of 57 Integration Events are unused:</strong> Only 1 event is ever published, and <strong>0 are consumed</strong> across all 25 modules. <code>IdempotentEventHandler&lt;T&gt;</code> has zero concrete subclasses.</li>
+            <li><strong>Only Identity registers <code>IOutboxWriter</code>:</strong> None of the other 24 modules wire it up—and if they did register <code>IOutboxWriter</code> directly, DI would resolve the last module's DbContext for everyone.</li>
+            <li><strong>Unsafe background polling:</strong> <code>OutboxRelayJob</code> polls all 25 DbContexts every 10 seconds with no <code>FOR UPDATE SKIP LOCKED</code> (duplicate delivery under multiple Hangfire workers) and no tenant context set.</li>
+          </ul>
+        </div>
+        <div class="open-col">
+          <h3>Contradictions, Typos &amp; Config Theater</h3>
+          <ul class="clean">
+            <li><strong>Literal backspace in ArchUnit regex:</strong> <code>ModuleDependencyTests.cs</code> line 79 contains an ASCII <code>\x08</code> character instead of <code>\b</code>, breaking the negative lookahead regex.</li>
+            <li><strong>Double Serilog logging:</strong> <code>Program.cs</code> loads sinks from <code>appsettings.json</code> (Console + <code>logs/log-.txt</code>) and then chains <code>.WriteTo.Console().WriteTo.File("logs/ethelpms-.log")</code>, duplicating every log entry twice.</li>
+            <li><strong>Ignored tenancy abstractions:</strong> <code>TenantClaimStrategy.cs</code>, <code>appsettings.json</code>'s <code>MultiTenancy:ClaimType</code>, and <code>EthelTenantInfo.ConnectionString</code> are all defined and never used.</li>
+            <li><strong>Wrong product &amp; security suppressions:</strong> <code>DevelopmentDataSeeder</code> seeds <code>admin@ethelams.com</code> (from Ethel AMS), <code>Directory.Build.props</code> suppresses <code>NU1902/NU1903</code> vulnerability warnings, and <code>AuditSaveChangesInterceptor</code> ignores <code>CorrelationIdMiddleware</code>'s ID.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec grid">
+  <div class="col-12">
+    <h2>Placeholder Stubs, Validation Gaps, and Missing Concurrency</h2>
+    <p>Beyond security, core operational workflows return hardcoded text strings instead of real files, lack write validation on 62% of commands, and have no protection against concurrent financial edits.</p>
+
+    <figure>
+      <div class="fig-title">Write validation covers only 38% of commands across the 25 modules</div>
+      <svg viewBox="0 0 700 400" role="img" aria-label="Grouped bar chart comparing command count vs FluentValidation validator count in key modules">
+        <!-- Legend -->
+        <rect x="460" y="10" width="14" height="14" fill="#1D4ED8"/>
+        <text x="480" y="22" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#111827">Commands</text>
+        <rect x="572" y="10" width="14" height="14" fill="#B91C1C"/>
+        <text x="592" y="22" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#111827">Validators</text>
+
+        <!-- Horizontal gridlines: y=340 is 0, scale = 11px per unit (max 25 -> y=65) -->
+        <line x1="56" y1="340" x2="676" y2="340" stroke="#111827" stroke-width="1"/>
+        <line x1="56" y1="285" x2="676" y2="285" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="56" y1="230" x2="676" y2="230" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="56" y1="175" x2="676" y2="175" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="56" y1="120" x2="676" y2="120" stroke="#E5E7EB" stroke-width="1"/>
+        <line x1="56" y1="65"  x2="676" y2="65"  stroke="#E5E7EB" stroke-width="1"/>
+
+        <!-- Y-axis ticks -->
+        <g font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#4B5563" text-anchor="end">
+          <text x="46" y="344">0</text>
+          <text x="46" y="289">5</text>
+          <text x="46" y="234">10</text>
+          <text x="46" y="179">15</text>
+          <text x="46" y="124">20</text>
+          <text x="46" y="69">25</text>
+        </g>
+
+        <!-- 8 modules, x slots centered at 95, 172, 249, 326, 403, 480, 557, 634 -->
+        <!-- Projects: 24 cmd, 15 val -->
+        <rect x="74" y="76" width="18" height="264" fill="#1D4ED8"/>
+        <text x="83" y="69" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#1E40AF">24</text>
+        <rect x="96" y="175" width="18" height="165" fill="#B91C1C"/>
+        <text x="105" y="168" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#991B1B">15</text>
+        <text x="94" y="362" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#111827">Projects</text>
+
+        <!-- Procurement: 23 cmd, 6 val -->
+        <rect x="151" y="87" width="18" height="253" fill="#1D4ED8"/>
+        <text x="160" y="80" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#1E40AF">23</text>
+        <rect x="173" y="274" width="18" height="66" fill="#B91C1C"/>
+        <text x="182" y="267" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#991B1B">6</text>
+        <text x="171" y="362" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#111827">Procure</text>
+
+        <!-- Identity: 20 cmd, 17 val -->
+        <rect x="228" y="120" width="18" height="220" fill="#1D4ED8"/>
+        <text x="237" y="113" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#1E40AF">20</text>
+        <rect x="250" y="153" width="18" height="187" fill="#B91C1C"/>
+        <text x="259" y="146" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#991B1B">17</text>
+        <text x="248" y="362" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#111827">Identity</text>
+
+        <!-- MEAL: 15 cmd, 2 val -->
+        <rect x="305" y="175" width="18" height="165" fill="#1D4ED8"/>
+        <text x="314" y="168" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#1E40AF">15</text>
+        <rect x="327" y="318" width="18" height="22" fill="#B91C1C"/>
+        <text x="336" y="311" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#991B1B">2</text>
+        <text x="325" y="362" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#111827">MEAL</text>
+
+        <!-- FundAcct: 13 cmd, 4 val -->
+        <rect x="382" y="197" width="18" height="143" fill="#1D4ED8"/>
+        <text x="391" y="190" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#1E40AF">13</text>
+        <rect x="404" y="296" width="18" height="44" fill="#B91C1C"/>
+        <text x="413" y="289" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#991B1B">4</text>
+        <text x="402" y="362" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#111827">FundAcct</text>
+
+        <!-- Participants: 13 cmd, 2 val -->
+        <rect x="459" y="197" width="18" height="143" fill="#1D4ED8"/>
+        <text x="468" y="190" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#1E40AF">13</text>
+        <rect x="481" y="318" width="18" height="22" fill="#B91C1C"/>
+        <text x="490" y="311" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#991B1B">2</text>
+        <text x="479" y="362" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#111827">Particip.</text>
+
+        <!-- Tasks: 12 cmd, 2 val -->
+        <rect x="536" y="208" width="18" height="132" fill="#1D4ED8"/>
+        <text x="545" y="201" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#1E40AF">12</text>
+        <rect x="558" y="318" width="18" height="22" fill="#B91C1C"/>
+        <text x="567" y="311" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#991B1B">2</text>
+        <text x="556" y="362" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#111827">Tasks</text>
+
+        <!-- Reporting: 11 cmd, 2 val -->
+        <rect x="613" y="219" width="18" height="121" fill="#1D4ED8"/>
+        <text x="622" y="212" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#1E40AF">11</text>
+        <rect x="635" y="318" width="18" height="22" fill="#B91C1C"/>
+        <text x="644" y="311" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" fill="#991B1B">2</text>
+        <text x="633" y="362" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#111827">Reporting</text>
+      </svg>
+      <figcaption>Comparison of CQRS write commands vs. FluentValidation validators in eight high-volume modules. Across all 25 modules: 279 commands, 107 validators (38.4%).</figcaption>
+    </figure>
+
+    <div class="cols-2" style="margin-top: 28px;">
+      <div class="open-col">
+        <h3>Stubbed &amp; Non-Functional Services</h3>
+        <ul class="clean">
+          <li><code>ReportExportService.cs</code> returns UTF-8 placeholder strings (<code>"PDF Report Placeholder..."</code>) for PDF, Excel, and Word exports.</li>
+          <li><code>ReportGenerator.cs</code> (SystemReports) returns a plain-text skeleton instead of rendered reports; <code>ShareReportCommandHandler</code> has a TODO instead of sending notifications.</li>
+          <li><code>CsvExportProcessor.cs</code> and <code>CsvImportProcessor.cs</code> return hardcoded dummy headers and do not parse or export real entity data.</li>
+          <li><code>LogNotificationSender.cs</code> writes to <code>ILogger</code> and never dispatches email, push, or SignalR notifications.</li>
+        </ul>
+      </div>
+      <div class="open-col">
+        <h3>Data Integrity, Ops &amp; Licensing Risks</h3>
+        <ul class="clean">
+          <li><strong>Zero optimistic concurrency:</strong> No entity uses PostgreSQL <code>xmin</code> or <code>IsConcurrencyToken()</code>, exposing FundAccounting budgets, journal entries, and CashBank balances to lost-update races.</li>
+          <li><strong>Anonymous Feedback race &amp; orphan bug:</strong> <code>SubmitFeedbackCommandHandler</code> builds sequential reference numbers via <code>CountAsync() + 1</code> (race condition) and saves anonymous items under <code>OrganizationId = Guid.Empty</code>.</li>
+          <li><strong>Uncached RBAC &amp; Proxy Rate-Limit Bug:</strong> <code>PermissionService</code> opens a fresh Npgsql connection on every DB check with zero caching; <code>Program.cs</code> omits <code>UseForwardedHeaders()</code>, causing all users behind a reverse proxy to share one 100 req/min IP bucket.</li>
+          <li><strong>Dependency &amp; License Debt:</strong> Both <code>NSubstitute</code> and <code>Moq</code> are mixed; <code>Polly</code> is referenced but unused; <code>MediatR 14.2</code>, <code>AutoMapper 16.2</code>, and <code>FluentAssertions 8.11</code> carry commercial license requirements that must be verified for SaaS distribution.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec grid">
+  <div class="col-12">
+    <h2>Prioritized Remediation Roadmap</h2>
+    <p>Execute these phases in strict order: resolve multi-tenant and security blockers first before building new features or wiring the frontend to production.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Priority</th>
+          <th>Action Item</th>
+          <th>Target Files</th>
+          <th class="num">Est. Effort</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="crit">P0 · Now</td>
+          <td>Make <code>MultiTenantDbContext</code> fail-closed (explicit <code>IgnoreQueryFilters()</code> only for login/seeder); add <code>FORCE ROW LEVEL SECURITY</code> to all 24+ scripts and use a non-superuser app DB role.</td>
+          <td><code>MultiTenantDbContext.cs</code>, <code>DbUp/Scripts/*rls*.sql</code></td>
+          <td class="num">1–2 days</td>
+        </tr>
+        <tr>
+          <td class="crit">P0 · Now</td>
+          <td>Fix path traversal in <code>LocalFileStorageService</code> (sanitize filename, verify canonical root, move to Supabase/S3 storage); redact <code>PasswordHash</code>/secrets in <code>AuditSaveChangesInterceptor</code> and remove mutable instance state.</td>
+          <td><code>LocalFileStorageService.cs</code>, <code>AuditConfiguration.cs</code></td>
+          <td class="num">1 day</td>
+        </tr>
+        <tr>
+          <td class="crit">P0 · Now</td>
+          <td>Fix <code>AuthController</code> cookies (<code>Path = "/"</code> on <code>__Host-refresh-token</code>, stop returning tokens in JSON for cookie-auth web clients, reduce access token TTL to 15–30 min, enforce Antiforgery on mutating endpoints).</td>
+          <td><code>AuthController.cs</code>, <code>Program.cs</code>, <code>appsettings.json</code></td>
+          <td class="num">1 day</td>
+        </tr>
+        <tr>
+          <td class="crit">P0 · Now</td>
+          <td>Replace <code>RouteToModule</code> URL dictionary with declarative <code>[RequireModule("...")]</code> controller attributes so all 92 controllers are gated; complete <code>CashBank</code> schema, RLS, permissions seed, and validators.</td>
+          <td><code>ModuleAccessMiddleware.cs</code>, <code>0001_create_schemas.sql</code>, <code>CashBank/*</code></td>
+          <td class="num">1–2 days</td>
+        </tr>
+        <tr>
+          <td class="warn">P1 · Pre-Launch</td>
+          <td>Establish real EF Core migrations (or idempotent SQL migrations) that execute in Staging/Production; add <code>xmin</code> optimistic concurrency tokens to FundAccounting, CashBank, Procurement, and Assets.</td>
+          <td>All 25 <code>*DbContext.cs</code>, <code>Program.cs</code></td>
+          <td class="num">2–3 days</td>
+        </tr>
+        <tr>
+          <td class="warn">P1 · Pre-Launch</td>
+          <td>Implement real export/import/notification providers (QuestPDF, ClosedXML, CsvHelper, SMTP/SignalR) and replace <code>SubmitFeedbackCommandHandler</code>'s <code>CountAsync()</code> with a PostgreSQL sequence + explicit tenant slug.</td>
+          <td><code>ReportExportService.cs</code>, <code>Csv*Processor.cs</code>, <code>SubmitFeedbackCommandHandler.cs</code></td>
+          <td class="num">3–4 days</td>
+        </tr>
+        <tr>
+          <td class="pass">P2 · Hardening</td>
+          <td>Fix <code>ModuleDependencyTests.cs</code> regex (<code>\x08</code> &rarr; <code>\b</code>) and add <code>CashBank</code>; remove duplicate Serilog sinks &amp; <code>NU1902/NU1903</code> suppressions; add <code>UseForwardedHeaders()</code>, HSTS, security headers, permission caching, and lock/prune the Outbox pipeline.</td>
+          <td><code>Program.cs</code>, <code>Directory.Build.props</code>, <code>OutboxRelayJob.cs</code>, <code>PermissionService.cs</code></td>
+          <td class="num">2 days</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</body>
+</html>

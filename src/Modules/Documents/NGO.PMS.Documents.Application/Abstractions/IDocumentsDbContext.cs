@@ -10,6 +10,7 @@ public interface IDocumentsDbContext
     DbSet<Document> Documents { get; }
     DbSet<DocumentVersion> DocumentVersions { get; }
     DbSet<DocumentComment> DocumentComments { get; }
+    DbSet<ContractRecord> ContractRecords { get; }
     DbSet<OutboxMessage> OutboxMessages { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

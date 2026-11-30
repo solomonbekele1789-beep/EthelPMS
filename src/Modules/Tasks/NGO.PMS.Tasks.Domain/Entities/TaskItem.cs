@@ -95,6 +95,13 @@ public class TaskItem : AuditableEntity, ISoftDeletable
     {
         AssignedToUserId = userId;
         AssignedToName = userName;
+
+        AddDomainEvent(new TaskAssignedEvent(
+            Id,
+            ProjectId ?? Guid.Empty,
+            Title,
+            userId,
+            userName));
     }
 
     public void MoveToList(Guid listId)

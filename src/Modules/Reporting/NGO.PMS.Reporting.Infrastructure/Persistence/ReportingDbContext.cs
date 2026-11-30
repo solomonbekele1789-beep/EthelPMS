@@ -29,6 +29,7 @@ public class ReportingDbContext : MultiTenantDbContext, IReportingDbContext
         modelBuilder.HasDefaultSchema("reporting");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ReportingDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
 
         var utcConverter = new ValueConverter<DateTimeOffset, DateTimeOffset>(
             v => v.ToUniversalTime(),

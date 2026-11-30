@@ -46,6 +46,14 @@ export class AuthService {
     return this.api.get<UserProfile>('/users/me');
   }
 
+  changePassword(currentPassword: string, newPassword: string): Observable<void> {
+    return this.api.post<void>('/users/me/change-password', { currentPassword, newPassword });
+  }
+
+  updateMyProfile(firstName: string, lastName: string): Observable<void> {
+    return this.api.put<void>('/users/me', { firstName, lastName });
+  }
+
   getAccessToken(): string | null {
     return this.accessTokenMemory;
   }

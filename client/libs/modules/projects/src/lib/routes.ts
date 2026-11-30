@@ -16,20 +16,29 @@ export const projectRoutes: Routes = [
       {
         path: '',
         loadComponent: () => import('./pages/project-list/project-list.component'),
+        data: { breadcrumb: 'Projects' },
       },
       {
         path: 'create',
         loadComponent: () => import('./pages/project-create/project-create.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'projects.projects.create' },
+        data: { permission: 'projects.projects.create', breadcrumb: 'New Project' },
       },
       {
         path: 'intervention-areas',
         loadComponent: () => import('./pages/intervention-area-list/intervention-area-list.component'),
+        data: { breadcrumb: 'Intervention Areas' },
+      },
+      {
+        path: 'programmes',
+        loadComponent: () => import('./pages/programmes/programmes.component').then(m => m.ProgrammesComponent),
+        canActivate: [permissionGuard],
+        data: { permission: 'projects.programmes.read', breadcrumb: 'Programmes' },
       },
       {
         path: ':id',
         loadComponent: () => import('./pages/project-detail/project-detail.component'),
+        data: { breadcrumb: 'Project Details' },
       },
     ],
   },

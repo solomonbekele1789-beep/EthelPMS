@@ -18,6 +18,11 @@ public class PurchaseOrderConfiguration : IEntityTypeConfiguration<PurchaseOrder
         builder.Property(e => e.SpecialConditions).HasColumnType("text");
 
         builder.Property(e => e.OrganizationId).IsRequired();
+        builder.Property(e => e.ProjectId);
+        builder.Property(e => e.BudgetLineId);
+        builder.Property(e => e.CurrencyCode).HasMaxLength(10).HasDefaultValue("ETB");
+        builder.Property(e => e.ApprovedAt);
+        builder.Property(e => e.ApprovedBy);
 
         // Computed — ignore
         builder.Ignore(e => e.TotalAmount);

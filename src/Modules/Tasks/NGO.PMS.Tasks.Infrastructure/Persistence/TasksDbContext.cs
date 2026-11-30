@@ -27,5 +27,6 @@ public class TasksDbContext : MultiTenantDbContext, ITasksDbContext
         modelBuilder.HasDefaultSchema("tasks");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(TasksDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

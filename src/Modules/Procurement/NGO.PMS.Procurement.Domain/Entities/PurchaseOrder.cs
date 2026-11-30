@@ -15,8 +15,13 @@ public class PurchaseOrder : AuditableEntity, IMultiTenant
     public Guid PurchaseRequestId { get; private set; }
     public Guid SupplierId { get; private set; }
     public Guid? RfqResponseId { get; private set; }
+    public Guid? ProjectId { get; private set; }
+    public Guid? BudgetLineId { get; private set; }
+    public string CurrencyCode { get; private set; } = "ETB";
     public PurchaseOrderStatus Status { get; private set; }
     public decimal TotalAmount { get; private set; }
+    public DateTimeOffset? ApprovedAt { get; private set; }
+    public Guid? ApprovedBy { get; private set; }
     public DateTime? ExpectedDeliveryDate { get; private set; }
     public string? DeliveryAddress { get; private set; }
     public string? PaymentTerms { get; private set; }
@@ -63,6 +68,26 @@ public class PurchaseOrder : AuditableEntity, IMultiTenant
         Status = PurchaseOrderStatus.Issued;
 
         AddDomainEvent(new PurchaseOrderIssuedEvent(Id, SupplierId, TotalAmount));
+    }
+
+    public void Approve(Guid approvedBy, Guid? projectId = null, Guid? budgetLineId = null, string? currencyCode = null)
+    {
+        if (Status != PurchaseOrderStatus.Issued)
+            throw new InvalidOperationException("Only issued purchase orders can be approved.");
+
+        Status = PurchaseOrderStatus.Approved;
+        ApprovedBy = approvedBy;
+        ApprovedAt = DateTimeOffset.UtcNow;
+
+        if (projectId.HasValue)
+            ProjectId = projectId;
+        if (budgetLineId.HasValue)
+            BudgetLineId = budgetLineId;
+        if (!string.IsNullOrWhiteSpace(currencyCode))
+            CurrencyCode = currencyCode;
+
+        AddDomainEvent(new PurchaseOrderApprovedEvent(
+            Id, ProjectId, BudgetLineId, TotalAmount, CurrencyCode, ApprovedAt.Value));
     }
 
     public void MarkPartiallyReceived()

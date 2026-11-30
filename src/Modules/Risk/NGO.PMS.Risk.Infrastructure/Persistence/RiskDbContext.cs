@@ -27,5 +27,6 @@ public class RiskDbContext : MultiTenantDbContext, IRiskDbContext
         modelBuilder.HasDefaultSchema("risk");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(RiskDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

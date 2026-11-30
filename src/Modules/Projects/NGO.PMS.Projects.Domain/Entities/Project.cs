@@ -9,6 +9,7 @@ public class Project : AuditableEntity, ISoftDeletable
     public string Code { get; private set; } = string.Empty;
     public string Name { get; private set; } = string.Empty;
     public string? Description { get; private set; }
+    public Guid? ProgrammeId { get; private set; }
     public ProjectStatus Status { get; private set; } = ProjectStatus.Draft;
     public OperationalStatus OperationalStatus { get; private set; } = OperationalStatus.NotStarted;
     public DateTimeOffset StartDate { get; private set; }

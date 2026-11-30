@@ -10,6 +10,7 @@ import { MatButtonToggleModule } from '@angular/material/button-toggle';
     <mat-button-toggle-group [value]="currentLang()" (change)="switchLang($event.value)">
       <mat-button-toggle value="en">EN</mat-button-toggle>
       <mat-button-toggle value="am">&#x12A0;&#x121B;</mat-button-toggle>
+      <mat-button-toggle value="om">OM</mat-button-toggle>
     </mat-button-toggle-group>
   `
 })

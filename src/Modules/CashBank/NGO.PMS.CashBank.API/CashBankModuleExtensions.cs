@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.CashBank.Application.Abstractions;
 using NGO.PMS.CashBank.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 
 namespace NGO.PMS.CashBank.API;
 
@@ -26,6 +27,7 @@ public static class CashBankModuleExtensions
         });
 
         services.AddScoped<ICashBankDbContext>(sp => sp.GetRequiredService<CashBankDbContext>());
+        services.AddScoped<OutboxWriter<CashBankDbContext>>();
 
         return services;
     }

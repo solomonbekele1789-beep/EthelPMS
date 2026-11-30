@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.Reporting.Application.Abstractions;
 using NGO.PMS.Reporting.Infrastructure.Persistence;
 using NGO.PMS.Reporting.Infrastructure.Services;
+using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.SharedKernel.Persistence;
 
 namespace NGO.PMS.Reporting.API;
@@ -29,6 +30,7 @@ public static class ReportingModuleExtensions
         });
 
         services.AddScoped<IReportingDbContext>(sp => sp.GetRequiredService<ReportingDbContext>());
+        services.AddScoped<OutboxWriter<ReportingDbContext>>();
         services.AddScoped<IReportExportService, ReportExportService>();
 
         return services;

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.MEAL.Application.Abstractions;
 using NGO.PMS.MEAL.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.SharedKernel.Persistence;
 
 namespace NGO.PMS.MEAL.API;
@@ -28,6 +29,7 @@ public static class MealModuleExtensions
         });
 
         services.AddScoped<IMealDbContext>(sp => sp.GetRequiredService<MealDbContext>());
+        services.AddScoped<OutboxWriter<MealDbContext>>();
 
         return services;
     }

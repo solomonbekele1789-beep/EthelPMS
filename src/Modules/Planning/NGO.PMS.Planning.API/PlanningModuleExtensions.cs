@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.Planning.Application;
 using NGO.PMS.Planning.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.SharedKernel.Persistence;
 
 namespace NGO.PMS.Planning.API;
@@ -28,6 +29,7 @@ public static class PlanningModuleExtensions
         });
 
         services.AddScoped<IPlanningDbContext>(sp => sp.GetRequiredService<PlanningDbContext>());
+        services.AddScoped<OutboxWriter<PlanningDbContext>>();
 
         return services;
     }

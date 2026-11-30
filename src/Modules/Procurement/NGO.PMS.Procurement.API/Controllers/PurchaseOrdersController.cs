@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.Procurement.Application.Commands.PurchaseOrders.ApprovePurchaseOrder;
 using NGO.PMS.Procurement.Application.Commands.PurchaseOrders.CreatePurchaseOrder;
 using NGO.PMS.Procurement.Application.Commands.PurchaseOrders.IssuePurchaseOrder;
 using NGO.PMS.Procurement.Application.Queries.GetPurchaseOrder;
@@ -48,6 +49,15 @@ public class PurchaseOrdersController : ControllerBase
     public async Task<IActionResult> Issue(Guid id)
     {
         await _sender.Send(new IssuePurchaseOrderCommand(id));
+        return NoContent();
+    }
+
+    [HttpPost("{id:guid}/approve")]
+    [RequirePermission("procurement.orders.approve")]
+    public async Task<IActionResult> Approve(Guid id, ApprovePurchaseOrderCommand command)
+    {
+        if (id != command.PurchaseOrderId) return BadRequest();
+        await _sender.Send(command);
         return NoContent();
     }
 }

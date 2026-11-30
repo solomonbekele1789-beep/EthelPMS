@@ -28,5 +28,6 @@ public class MealDbContext : MultiTenantDbContext, IMealDbContext
         modelBuilder.HasDefaultSchema("meal");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(MealDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

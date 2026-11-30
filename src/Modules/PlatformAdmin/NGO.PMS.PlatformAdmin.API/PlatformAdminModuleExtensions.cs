@@ -1,5 +1,6 @@
 using NGO.PMS.PlatformAdmin.Application.Abstractions;
 using NGO.PMS.SharedKernel.Audit;
+using NGO.PMS.SharedKernel.Outbox;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,6 +38,7 @@ public static class PlatformAdminModuleExtensions
         });
 
         services.AddScoped<IPlatformDbContext>(sp => sp.GetRequiredService<PlatformDbContext>());
+        services.AddScoped<OutboxWriter<PlatformDbContext>>();
 
         // Services
         services.AddScoped<ITenantProvisioningService, TenantProvisioningService>();

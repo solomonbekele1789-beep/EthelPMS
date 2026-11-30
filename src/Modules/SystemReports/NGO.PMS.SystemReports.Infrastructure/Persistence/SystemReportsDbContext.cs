@@ -24,5 +24,6 @@ public class SystemReportsDbContext : MultiTenantDbContext, ISystemReportsDbCont
         modelBuilder.HasDefaultSchema("reports");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(SystemReportsDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

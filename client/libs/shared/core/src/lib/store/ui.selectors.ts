@@ -20,3 +20,14 @@ export const selectLanguage = createSelector(
 
 // Aliases used by layout components
 export const selectUiSidebarCollapsed = selectSidebarCollapsed;
+
+export const selectPendingRequests = createSelector(
+  selectUiState,
+  (state) => state.pendingRequests
+);
+
+/** True when any HTTP request is in flight — drives the global progress bar */
+export const selectGlobalLoading = createSelector(
+  selectPendingRequests,
+  (count) => count > 0
+);

@@ -402,6 +402,57 @@ a {
   }
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// Material Snackbar / Toast Panel Classes
+// These override the Material overlay panel because snackbars render outside
+// the component tree and cannot be targeted with component-scoped styles.
+// Used by: NotificationService (toast-*) and errorInterceptor (snackbar-*)
+// ════════════════════════════════════════════════════════════════════════════
+
+// ── Success (green) ──────────────────────────────────────────────────────
+.toast-success,
+.snackbar-success {
+  .mdc-snackbar__surface {
+    background: #15803d !important;
+    color: #ffffff !important;
+  }
+  .mat-mdc-snack-bar-label { color: #ffffff !important; }
+  .mat-mdc-button.mat-mdc-snack-bar-action { color: #bbf7d0 !important; }
+}
+
+// ── Error (red) ───────────────────────────────────────────────────────────
+.toast-error,
+.snackbar-error {
+  .mdc-snackbar__surface {
+    background: #b91c1c !important;
+    color: #ffffff !important;
+  }
+  .mat-mdc-snack-bar-label { color: #ffffff !important; }
+  .mat-mdc-button.mat-mdc-snack-bar-action { color: #fecaca !important; }
+}
+
+// ── Warning (amber) ───────────────────────────────────────────────────────
+.toast-warning,
+.snackbar-warning {
+  .mdc-snackbar__surface {
+    background: #92400e !important;
+    color: #ffffff !important;
+  }
+  .mat-mdc-snack-bar-label { color: #ffffff !important; }
+  .mat-mdc-button.mat-mdc-snack-bar-action { color: #fde68a !important; }
+}
+
+// ── Info (blue) ───────────────────────────────────────────────────────────
+.toast-info,
+.snackbar-info {
+  .mdc-snackbar__surface {
+    background: #1d4ed8 !important;
+    color: #ffffff !important;
+  }
+  .mat-mdc-snack-bar-label { color: #ffffff !important; }
+  .mat-mdc-button.mat-mdc-snack-bar-action { color: #bfdbfe !important; }
+}
+
 // ── Visually Hidden (accessibility) ──────────────────────────────────────
 .sr-only {
   position: absolute;

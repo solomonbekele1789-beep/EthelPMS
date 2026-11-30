@@ -14,6 +14,11 @@ public interface IAssetsDbContext
     DbSet<AssetMaintenance> AssetMaintenances { get; }
     DbSet<StockItem> StockItems { get; }
     DbSet<StockMovement> StockMovements { get; }
+    DbSet<Warehouse> Warehouses { get; }
+    DbSet<StockBatch> StockBatches { get; }
+    DbSet<StockRequisition> StockRequisitions { get; }
+    DbSet<StockRequisitionLine> StockRequisitionLines { get; }
+    DbSet<StockTransfer> StockTransfers { get; }
     DbSet<OutboxMessage> OutboxMessages { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

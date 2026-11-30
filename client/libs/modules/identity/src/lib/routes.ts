@@ -107,3 +107,10 @@ export const locationRoutes: Routes = [
     data: { permission: 'identity.locations.read', breadcrumb: 'Locations' },
   },
 ];
+
+/** Standalone profile route — no permission guard, any authenticated user can access */
+export const profileRoute = {
+  path: 'profile',
+  loadComponent: () => import('./pages/profile/profile.component'),
+  data: { breadcrumb: 'My Account' },
+};

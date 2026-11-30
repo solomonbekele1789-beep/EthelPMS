@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.Donors.Application.Abstractions;
 using NGO.PMS.Donors.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 
 namespace NGO.PMS.Donors.API;
 
@@ -26,6 +27,7 @@ public static class DonorsModuleExtensions
         });
 
         services.AddScoped<IDonorsDbContext>(sp => sp.GetRequiredService<DonorsDbContext>());
+        services.AddScoped<OutboxWriter<DonorsDbContext>>();
 
         return services;
     }

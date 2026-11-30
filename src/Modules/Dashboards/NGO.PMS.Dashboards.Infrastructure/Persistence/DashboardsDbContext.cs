@@ -24,6 +24,6 @@ public class DashboardsDbContext : MultiTenantDbContext, IDashboardsDbContext
         modelBuilder.HasDefaultSchema("dashboards");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(DashboardsDbContext).Assembly);
-        modelBuilder.Entity<OutboxMessage>().ToTable("dashboard_outbox_messages");
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

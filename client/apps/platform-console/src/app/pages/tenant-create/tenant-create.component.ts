@@ -12,7 +12,7 @@ import { MatRadioModule } from '@angular/material/radio';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { TranslatePipe } from '@ngx-translate/core';
-import { ApiService } from '@ethelpms/shared/core';
+import { PlatformTenantService } from '../../services/tenant.service';
 
 interface SubscriptionPackage {
   id: string;
@@ -388,7 +388,7 @@ interface CreateTenantRequest {
 export default class TenantCreateComponent {
   private readonly fb = inject(FormBuilder);
   private readonly router = inject(Router);
-  private readonly api = inject(ApiService);
+  private readonly tenantService = inject(PlatformTenantService);
   private readonly snackBar = inject(MatSnackBar);
 
   readonly packages = signal<SubscriptionPackage[]>([]);
@@ -448,10 +448,10 @@ export default class TenantCreateComponent {
       subscriptionPackageId: pkgValues.subscriptionPackageId,
     };
 
-    this.api.post<{ id: string }>('/platform/tenants', request).subscribe({
+    this.tenantService.createTenant(request).subscribe({
       next: (result) => {
         this.isSubmitting.set(false);
-        this.snackBar.open('Tenant provisioned successfully!', 'View', {
+        this.snackBar.open('Tenant created successfully!', 'View', {
           duration: 5000,
           panelClass: 'snackbar-success',
         }).onAction().subscribe(() => {
@@ -466,17 +466,17 @@ export default class TenantCreateComponent {
   }
 
   private loadPackages(): void {
-    this.api.get<any[]>('/platform/packages').subscribe({
+    this.tenantService.listSubscriptions().subscribe({
       next: (pkgs) => {
         const mapped: SubscriptionPackage[] = (pkgs || []).map((p) => ({
           id: p.id,
           name: p.name,
-          description: p.description || `${p.maxProjects ?? 0} projects, ${p.maxUsers ?? 0} users`,
+          description: `${p.maxProjects ?? 0} projects, ${p.maxUsers ?? 0} users`,
           maxUsers: p.maxUsers,
           maxProjects: p.maxProjects ?? 0,
-          includedModules: p.includedModules || p.enabledModules || [],
-          enabledModules: p.includedModules || p.enabledModules || [],
-          priceMonthlyUsd: p.priceMonthlyUsd ?? p.pricePerMonth ?? 0,
+          includedModules: p.includedModules || [],
+          enabledModules: p.includedModules || [],
+          priceMonthlyUsd: p.priceMonthlyUsd ?? 0,
         }));
         this.packages.set(mapped);
       },

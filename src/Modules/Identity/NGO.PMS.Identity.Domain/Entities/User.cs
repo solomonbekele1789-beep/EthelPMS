@@ -55,7 +55,7 @@ public class User : AuditableEntity, ISoftDeletable
             LastName = lastName.Trim(),
             OrganizationId = orgId
         };
-        user.AddDomainEvent(new UserCreatedEvent(user.Id, user.Email));
+        user.AddDomainEvent(new UserCreatedEvent(user.Id, user.Email, user.FirstName, user.LastName));
         return user;
     }
 

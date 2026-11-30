@@ -22,9 +22,9 @@ public class SettingsDbContext : MultiTenantDbContext, ISettingsDbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.HasDefaultSchema("dashboards");
+        modelBuilder.HasDefaultSchema("settings");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(SettingsDbContext).Assembly);
-        modelBuilder.Entity<OutboxMessage>().ToTable("settings_outbox_messages");
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

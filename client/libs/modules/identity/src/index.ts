@@ -6,7 +6,7 @@ export { default as ResetPasswordComponent } from './lib/pages/reset-password/re
 export { default as OrganizationSettingsComponent } from './lib/pages/organization-settings/organization-settings.component';
 
 // Routes
-export { userRoutes, roleRoutes, officeRoutes, locationRoutes } from './lib/routes';
+export { userRoutes, roleRoutes, officeRoutes, locationRoutes, profileRoute } from './lib/routes';
 
 // Services (for use by other modules if needed)
 export { UserService } from './lib/services/user.service';

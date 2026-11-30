@@ -24,6 +24,6 @@ public class ChatDbContext : MultiTenantDbContext, IChatDbContext
         modelBuilder.HasDefaultSchema("collab");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ChatDbContext).Assembly);
-        modelBuilder.Entity<OutboxMessage>().ToTable("chat_outbox_messages");
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

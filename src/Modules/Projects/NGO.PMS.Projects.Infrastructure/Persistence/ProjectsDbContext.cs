@@ -9,6 +9,7 @@ namespace NGO.PMS.Projects.Infrastructure.Persistence;
 
 public class ProjectsDbContext : MultiTenantDbContext, IProjectsDbContext
 {
+    public DbSet<Programme> Programmes => Set<Programme>();
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectPhase> ProjectPhases => Set<ProjectPhase>();
     public DbSet<ProjectRevision> ProjectRevisions => Set<ProjectRevision>();
@@ -34,5 +35,6 @@ public class ProjectsDbContext : MultiTenantDbContext, IProjectsDbContext
         modelBuilder.HasDefaultSchema("projects");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ProjectsDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

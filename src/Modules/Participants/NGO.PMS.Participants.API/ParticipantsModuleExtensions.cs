@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.Participants.Application.Abstractions;
 using NGO.PMS.Participants.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.SharedKernel.Persistence;
 
 namespace NGO.PMS.Participants.API;
@@ -28,6 +29,7 @@ public static class ParticipantsModuleExtensions
         });
 
         services.AddScoped<IParticipantsDbContext>(sp => sp.GetRequiredService<ParticipantsDbContext>());
+        services.AddScoped<OutboxWriter<ParticipantsDbContext>>();
 
         return services;
     }

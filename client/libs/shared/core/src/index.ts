@@ -11,11 +11,15 @@ export * from './lib/services/tenant.service';
 export * from './lib/services/permission.service';
 export * from './lib/services/theme.service';
 export * from './lib/services/calendar.service';
+export * from './lib/services/connectivity.service';
+export * from './lib/services/offline-queue.service';
+export * from './lib/services/form-error.service';
 
 // Interceptors
 export { authInterceptor } from './lib/interceptors/auth.interceptor';
 export { tenantInterceptor } from './lib/interceptors/tenant.interceptor';
 export { errorInterceptor } from './lib/interceptors/error.interceptor';
+export { loadingInterceptor } from './lib/interceptors/loading.interceptor';
 
 // Guards
 export { authGuard } from './lib/guards/auth.guard';

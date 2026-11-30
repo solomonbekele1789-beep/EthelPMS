@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.Procurement.Application.Abstractions;
 using NGO.PMS.Procurement.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 
 namespace NGO.PMS.Procurement.API;
 
@@ -26,6 +27,7 @@ public static class ProcurementModuleExtensions
         });
 
         services.AddScoped<IProcurementDbContext>(sp => sp.GetRequiredService<ProcurementDbContext>());
+        services.AddScoped<OutboxWriter<ProcurementDbContext>>();
 
         return services;
     }

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NGO.PMS.Administration.Infrastructure\NGO.PMS.Administration.Infrastructure.csproj" />
+    <ProjectReference Include="..\NGO.PMS.Administration.Application\NGO.PMS.Administration.Application.csproj" />
+  </ItemGroup>
+
+</Project>

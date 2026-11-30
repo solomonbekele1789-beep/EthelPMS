@@ -1,3 +1,4 @@
+using Microsoft.OpenApi;
 using NGO.PMS.API.Services;
 using NGO.PMS.SharedKernel.Audit;
 using NGO.PMS.SharedKernel.Services;
@@ -28,8 +29,13 @@ using NGO.PMS.Participants.API;
 using NGO.PMS.Procurement.API;
 using NGO.PMS.FundAccounting.API;
 using NGO.PMS.CashBank.API;
+using NGO.PMS.Governance.API;
+using NGO.PMS.HR.API;
+using NGO.PMS.Administration.API;
 using NGO.PMS.Assets.API;
 using NGO.PMS.Training.API;
+using NGO.PMS.Travel.API;
+using NGO.PMS.FieldOps.API;
 using NGO.PMS.Tasks.API;
 using NGO.PMS.Risk.API;
 using NGO.PMS.Donors.API;
@@ -63,7 +69,12 @@ builder.Host.UseSerilog((context, config) => config
     .WriteTo.File("logs/ethelpms-.log", rollingInterval: RollingInterval.Day));
 
 // ── Controllers & Swagger ────────────────────────────────
-builder.Services.AddControllers()
+builder.Services.AddControllers(options =>
+    {
+        // Apply JSON content-type to all endpoints globally (no per-controller attributes needed)
+        options.Filters.Add(new Microsoft.AspNetCore.Mvc.ProducesAttribute("application/json"));
+        options.Filters.Add(new Microsoft.AspNetCore.Mvc.ConsumesAttribute("application/json"));
+    })
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
@@ -75,6 +86,21 @@ builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new() { Title = "EthelPMS API", Version = "v1" });
     options.CustomSchemaIds(type => type.FullName?.Replace('+', '.') ?? type.Name);
+
+    // ── JWT Bearer auth in Swagger UI ────────────────────────────────────
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Name         = "Authorization",
+        Type         = SecuritySchemeType.Http,
+        Scheme       = "bearer",
+        BearerFormat = "JWT",
+        In           = ParameterLocation.Header,
+        Description  = "Enter your JWT access token (without the 'Bearer ' prefix)."
+    });
+
+    // ── Automatic per-operation response & security documentation ────────
+    options.OperationFilter<NGO.PMS.API.Swagger.SecurityRequirementOperationFilter>();
+    options.OperationFilter<NGO.PMS.API.Swagger.ErrorResponseOperationFilter>();
 });
 
 // ── CORS ─────────────────────────────────────────────────
@@ -105,9 +131,10 @@ builder.Services.AddMediatR(cfg =>
             .Where(a => a.FullName?.StartsWith("NGO.PMS.", StringComparison.Ordinal) == true)
             .ToArray());
 
-    // Pipeline order: Logging → Validation → Performance → Handler
+    // Pipeline order: Logging → Validation → Retry → Performance → Handler
     cfg.AddBehavior(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
     cfg.AddBehavior(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
+    cfg.AddBehavior(typeof(IPipelineBehavior<,>), typeof(RetryBehavior<,>));
     cfg.AddBehavior(typeof(IPipelineBehavior<,>), typeof(PerformanceBehavior<,>));
 });
 
@@ -262,8 +289,13 @@ builder.Services.AddParticipantsModule(builder.Configuration);
 builder.Services.AddProcurementModule(builder.Configuration);
 builder.Services.AddFundAccountingModule(builder.Configuration);
 builder.Services.AddCashBankModule(builder.Configuration);
+builder.Services.AddGovernanceModule(builder.Configuration);
+builder.Services.AddHrModule(builder.Configuration);
+builder.Services.AddAdministrationModule(builder.Configuration);
 builder.Services.AddAssetsModule(builder.Configuration);
 builder.Services.AddTrainingModule(builder.Configuration);
+builder.Services.AddTravelModule(builder.Configuration);
+builder.Services.AddFieldOpsModule(builder.Configuration);
 builder.Services.AddTasksModule(builder.Configuration);
 builder.Services.AddRiskModule(builder.Configuration);
 builder.Services.AddDonorsModule(builder.Configuration);
@@ -317,8 +349,12 @@ if (app.Environment.IsDevelopment())
                 DROP SCHEMA IF EXISTS procurement CASCADE;
                 DROP SCHEMA IF EXISTS fundacct CASCADE;
                 DROP SCHEMA IF EXISTS cashbank CASCADE;
+                DROP SCHEMA IF EXISTS governance CASCADE;
+                DROP SCHEMA IF EXISTS hr CASCADE;
+                DROP SCHEMA IF EXISTS admin CASCADE;
                 DROP SCHEMA IF EXISTS assets CASCADE;
                 DROP SCHEMA IF EXISTS training CASCADE;
+                DROP SCHEMA IF EXISTS travel CASCADE;
                 DROP SCHEMA IF EXISTS tasks CASCADE;
                 DROP SCHEMA IF EXISTS risk CASCADE;
                 DROP SCHEMA IF EXISTS donors CASCADE;
@@ -358,10 +394,46 @@ if (app.Environment.IsDevelopment())
         {
             try
             {
-                var creator = db.Database
-                    .GetService<Microsoft.EntityFrameworkCore.Storage.IRelationalDatabaseCreator>();
-                if (!await creator.HasTablesAsync())
+                var entity = db.Model.GetEntityTypes()
+                    .FirstOrDefault(e => e.FindPrimaryKey() != null && e.GetTableName() != null && !e.IsTableExcludedFromMigrations());
+
+                var tableExists = false;
+                if (entity is not null)
                 {
+                    var tableName = entity.GetTableName();
+                    var tableSchema = entity.GetSchema() ?? db.Model.GetDefaultSchema() ?? "public";
+
+                    var conn = db.Database.GetDbConnection();
+                    if (conn.State != System.Data.ConnectionState.Open)
+                        await conn.OpenAsync();
+
+                    await using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "SELECT 1 FROM information_schema.tables WHERE table_schema = @schema AND table_name = @table LIMIT 1;";
+
+                    var pSchema = cmd.CreateParameter();
+                    pSchema.ParameterName = "@schema";
+                    pSchema.Value = tableSchema;
+                    cmd.Parameters.Add(pSchema);
+
+                    var pTable = cmd.CreateParameter();
+                    pTable.ParameterName = "@table";
+                    pTable.Value = tableName;
+                    cmd.Parameters.Add(pTable);
+
+                    tableExists = await cmd.ExecuteScalarAsync() is not null;
+                }
+
+                if (!tableExists)
+                {
+                    var schema = entity?.GetSchema() ?? db.Model.GetDefaultSchema();
+                    if (!string.IsNullOrEmpty(schema))
+                    {
+#pragma warning disable EF1002 // schema name comes from EF model metadata, not user input
+                        await db.Database.ExecuteSqlRawAsync($"CREATE SCHEMA IF NOT EXISTS {schema};");
+#pragma warning restore EF1002
+                    }
+                    var creator = db.Database
+                        .GetService<Microsoft.EntityFrameworkCore.Storage.IRelationalDatabaseCreator>();
                     await creator.CreateTablesAsync();
                     log.LogInformation("Created tables for {Context}", typeof(TInterface).Name);
                 }
@@ -387,8 +459,12 @@ if (app.Environment.IsDevelopment())
     await CreateModuleTables<NGO.PMS.Procurement.Application.Abstractions.IProcurementDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.FundAccounting.Application.Abstractions.IFundAccountingDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.CashBank.Application.Abstractions.ICashBankDbContext>(sp, startupLogger);
+    await CreateModuleTables<NGO.PMS.Governance.Application.Abstractions.IGovernanceDbContext>(sp, startupLogger);
+    await CreateModuleTables<NGO.PMS.HR.Application.Abstractions.IHrDbContext>(sp, startupLogger);
+    await CreateModuleTables<NGO.PMS.Administration.Application.Abstractions.IAdministrationDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.Assets.Application.Abstractions.IAssetsDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.Training.Application.Abstractions.ITrainingDbContext>(sp, startupLogger);
+    await CreateModuleTables<NGO.PMS.Travel.Application.Contracts.ITravelDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.Tasks.Application.Abstractions.ITasksDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.Risk.Application.Abstractions.IRiskDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.Donors.Application.Abstractions.IDonorsDbContext>(sp, startupLogger);

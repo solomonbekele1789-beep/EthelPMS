@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.Assets.Application.Abstractions;
 using NGO.PMS.Assets.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 
 namespace NGO.PMS.Assets.API;
 
@@ -26,6 +27,7 @@ public static class AssetsModuleExtensions
         });
 
         services.AddScoped<IAssetsDbContext>(sp => sp.GetRequiredService<AssetsDbContext>());
+        services.AddScoped<OutboxWriter<AssetsDbContext>>();
 
         return services;
     }

@@ -19,4 +19,16 @@ public class SubscriptionPackage : AuditableEntity
             IncludedModules = modules, PriceMonthlyUsd = price
         };
     }
+
+    public void Update(string name, int maxUsers, int maxProjects, string[] modules, decimal price)
+    {
+        Name = name;
+        MaxUsers = maxUsers;
+        MaxProjects = maxProjects;
+        IncludedModules = modules;
+        PriceMonthlyUsd = price;
+    }
+
+    public void Deactivate() => IsActive = false;
+    public void Activate() => IsActive = true;
 }

@@ -13,6 +13,7 @@ public class DocumentsDbContext : MultiTenantDbContext, IDocumentsDbContext
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentVersion> DocumentVersions => Set<DocumentVersion>();
     public DbSet<DocumentComment> DocumentComments => Set<DocumentComment>();
+    public DbSet<ContractRecord> ContractRecords => Set<ContractRecord>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     public DocumentsDbContext(DbContextOptions<DocumentsDbContext> options, ICurrentUserService currentUser)
@@ -25,6 +26,6 @@ public class DocumentsDbContext : MultiTenantDbContext, IDocumentsDbContext
         modelBuilder.HasDefaultSchema("content");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(DocumentsDbContext).Assembly);
-        modelBuilder.Entity<OutboxMessage>().ToTable("document_outbox_messages");
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

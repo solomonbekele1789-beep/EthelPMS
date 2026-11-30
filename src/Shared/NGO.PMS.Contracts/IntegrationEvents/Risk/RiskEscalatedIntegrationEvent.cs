@@ -9,6 +9,10 @@ namespace NGO.PMS.Contracts.IntegrationEvents.Risk;
 public sealed record RiskEscalatedIntegrationEvent : IntegrationEvent
 {
     public Guid RiskId { get; init; }
+    public string RiskTitle { get; init; } = string.Empty;
+    public Guid? ProjectId { get; init; }
+    public Guid? RiskOwnerId { get; init; }
+
     public int PreviousScore { get; init; }
     public int NewScore { get; init; }
 }

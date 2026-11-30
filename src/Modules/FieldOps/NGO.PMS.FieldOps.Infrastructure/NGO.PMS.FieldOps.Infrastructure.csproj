@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="$(EFCoreVersion)" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="$(NpgsqlEFCoreVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NGO.PMS.FieldOps.Application\NGO.PMS.FieldOps.Application.csproj" />
+    <ProjectReference Include="..\NGO.PMS.FieldOps.Domain\NGO.PMS.FieldOps.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

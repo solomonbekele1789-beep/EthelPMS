@@ -69,7 +69,7 @@ export class PlatformTenantService {
   }
 
   getProvisioningStatus(id: string): Observable<ProvisioningLogDto[]> {
-    return this.api.get<ProvisioningLogDto[]>(`/platform/tenants/${id}/provisioning-status`);
+    return this.api.get<ProvisioningLogDto[]>(`/platform/tenants/${id}/provisioning`);
   }
 
   listModules(tenantId: string): Observable<TenantModuleDto[]> {
@@ -82,6 +82,26 @@ export class PlatformTenantService {
 
   listSubscriptions(): Observable<SubscriptionPackageDto[]> {
     return this.api.get<SubscriptionPackageDto[]>('/platform/subscriptions');
+  }
+
+  createSubscriptionPackage(payload: {
+    name: string;
+    maxUsers: number;
+    maxProjects: number;
+    includedModules: string[];
+    priceMonthlyUsd: number;
+  }): Observable<{ id: string }> {
+    return this.api.post<{ id: string }>('/platform/packages', payload);
+  }
+
+  updateSubscriptionPackage(id: string, payload: {
+    name: string;
+    maxUsers: number;
+    maxProjects: number;
+    includedModules: string[];
+    priceMonthlyUsd: number;
+  }): Observable<void> {
+    return this.api.put<void>(`/platform/packages/${id}`, payload);
   }
 
   listAccessKeys(tenantId: string): Observable<AccessKeyDto[]> {

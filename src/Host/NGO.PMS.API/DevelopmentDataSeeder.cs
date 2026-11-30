@@ -70,15 +70,15 @@ public static class DevelopmentDataSeeder
             await db.Database.ExecuteSqlAsync(
                 $"SELECT set_config('app.current_org_id', {orgIdStr}, true)");
 
-            // 2. Create Organization Admin role
+            // 2. Create SuperAdmin role
             var role = await db.Set<Role>()
                 .IgnoreQueryFilters()
-                .FirstOrDefaultAsync(r => r.Name == "Organization Admin" && r.OrganizationId == org.Id);
+                .FirstOrDefaultAsync(r => r.Name == "SuperAdmin" && r.OrganizationId == org.Id);
             if (role is null)
             {
-                role = Role.Create("Organization Admin", "Full access to all modules and features", org.Id, isSystemRole: true);
+                role = Role.Create("SuperAdmin", "Full access to all modules and features", org.Id, isSystemRole: true);
                 db.Set<Role>().Add(role);
-                logger.LogInformation("Created role: Organization Admin");
+                logger.LogInformation("Created role: SuperAdmin");
             }
 
             // 3. Assign all permissions to the role
@@ -119,7 +119,7 @@ public static class DevelopmentDataSeeder
             logger.LogInformation("Development seed COMMITTED successfully:");
             logger.LogInformation("  Organization: {OrgName} (ID: {OrgId})", org.Name, org.Id);
             logger.LogInformation("  Admin user: {Email} / {Password}", AdminEmail, AdminPassword);
-            logger.LogInformation("  Role: Organization Admin with {Count} permissions ({New} new)",
+            logger.LogInformation("  Role: SuperAdmin with {Count} permissions ({New} new)",
                 permissions.Count, newPerms.Count);
         }
         catch (Exception ex)
@@ -144,13 +144,17 @@ public static class DevelopmentDataSeeder
             await using var tx = await db.Database.BeginTransactionAsync();
             try { await db.Database.ExecuteSqlRawAsync("SET LOCAL row_security = off"); } catch { }
 
+            var orgIdStr = org.Id.ToString();
+            await db.Database.ExecuteSqlAsync(
+                $"SELECT set_config('app.current_org_id', {orgIdStr}, true)");
+
             var role = await db.Set<Role>()
                 .IgnoreQueryFilters()
-                .FirstOrDefaultAsync(r => r.Name == "Organization Admin" && r.OrganizationId == org.Id);
+                .FirstOrDefaultAsync(r => r.Name == "SuperAdmin" && r.OrganizationId == org.Id);
 
             if (role is null)
             {
-                role = Role.Create("Organization Admin", "Full access to all modules and features", org.Id, isSystemRole: true);
+                role = Role.Create("SuperAdmin", "Full access to all modules and features", org.Id, isSystemRole: true);
                 db.Set<Role>().Add(role);
                 await db.SaveChangesAsync();
             }
@@ -184,7 +188,7 @@ public static class DevelopmentDataSeeder
             await db.SaveChangesAsync();
             await tx.CommitAsync();
 
-            logger.LogInformation("Synced Organization Admin role: {Total} total permissions, {New} newly assigned",
+            logger.LogInformation("Synced SuperAdmin role: {Total} total permissions, {New} newly assigned",
                 allPermissions.Count, newPerms.Count);
         }
         catch (Exception ex)

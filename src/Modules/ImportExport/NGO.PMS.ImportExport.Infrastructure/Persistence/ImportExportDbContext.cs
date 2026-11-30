@@ -23,5 +23,6 @@ public class ImportExportDbContext : MultiTenantDbContext, IImportExportDbContex
         modelBuilder.HasDefaultSchema("importexport");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ImportExportDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

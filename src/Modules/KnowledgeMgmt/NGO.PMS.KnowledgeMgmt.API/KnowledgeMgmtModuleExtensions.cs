@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.KnowledgeMgmt.Application.Abstractions;
 using NGO.PMS.KnowledgeMgmt.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 
 namespace NGO.PMS.KnowledgeMgmt.API;
 
@@ -26,6 +27,7 @@ public static class KnowledgeMgmtModuleExtensions
         });
 
         services.AddScoped<IKnowledgeMgmtDbContext>(sp => sp.GetRequiredService<KnowledgeMgmtDbContext>());
+        services.AddScoped<OutboxWriter<KnowledgeMgmtDbContext>>();
 
         return services;
     }

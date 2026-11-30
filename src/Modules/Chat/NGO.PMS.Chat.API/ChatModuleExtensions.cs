@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.Chat.Application.Abstractions;
 using NGO.PMS.Chat.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.SharedKernel.Persistence;
 
 namespace NGO.PMS.Chat.API;
@@ -27,6 +28,7 @@ public static class ChatModuleExtensions
         });
 
         services.AddScoped<IChatDbContext>(sp => sp.GetRequiredService<ChatDbContext>());
+        services.AddScoped<OutboxWriter<ChatDbContext>>();
 
         return services;
     }

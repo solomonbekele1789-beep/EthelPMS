@@ -27,5 +27,6 @@ public class TrainingDbContext : MultiTenantDbContext, ITrainingDbContext
         modelBuilder.HasDefaultSchema("training");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(TrainingDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

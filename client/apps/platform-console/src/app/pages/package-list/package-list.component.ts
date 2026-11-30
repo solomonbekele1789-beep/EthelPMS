@@ -12,7 +12,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { CurrencyPipe } from '@angular/common';
 import { TranslatePipe } from '@ngx-translate/core';
-import { ApiService } from '@ethelpms/shared/core';
+import { PlatformTenantService } from '../../services/tenant.service';
 
 interface SubscriptionPackage {
   id: string;
@@ -379,7 +379,7 @@ interface SubscriptionPackage {
   `],
 })
 export default class PackageListComponent implements OnInit {
-  private readonly api = inject(ApiService);
+  private readonly tenantService = inject(PlatformTenantService);
   private readonly fb = inject(FormBuilder);
   private readonly snackBar = inject(MatSnackBar);
 
@@ -405,20 +405,18 @@ export default class PackageListComponent implements OnInit {
 
     this.isCreating.set(true);
     const raw = this.createForm.getRawValue();
-    const enabledModules = raw.enabledModulesRaw
+    const includedModules = raw.enabledModulesRaw
       .split(',')
-      .map(m => m.trim())
-      .filter(m => m.length > 0);
+      .map((m: string) => m.trim())
+      .filter((m: string) => m.length > 0);
 
-    const payload = {
+    this.tenantService.createSubscriptionPackage({
       name: raw.name,
-      description: raw.description,
       maxUsers: raw.maxUsers,
-      pricePerMonth: raw.pricePerMonth,
-      enabledModules,
-    };
-
-    this.api.post('/platform/packages', payload).subscribe({
+      maxProjects: 100,
+      includedModules,
+      priceMonthlyUsd: raw.pricePerMonth,
+    }).subscribe({
       next: () => {
         this.isCreating.set(false);
         this.showCreateForm = false;
@@ -437,20 +435,20 @@ export default class PackageListComponent implements OnInit {
 
   private loadPackages(): void {
     this.isLoading.set(true);
-    this.api.get<any[]>('/platform/packages').subscribe({
+    this.tenantService.listSubscriptions().subscribe({
       next: (data) => {
         const mapped: SubscriptionPackage[] = (data || []).map((p) => ({
           id: p.id,
           name: p.name,
-          description: p.description || `${p.maxProjects ?? 0} projects, ${p.maxUsers ?? 0} users`,
+          description: `${p.maxProjects ?? 0} projects, ${p.maxUsers ?? 0} users`,
           maxUsers: p.maxUsers,
           maxProjects: p.maxProjects ?? 0,
-          includedModules: p.includedModules || p.enabledModules || [],
-          enabledModules: p.includedModules || p.enabledModules || [],
-          pricePerMonth: p.priceMonthlyUsd ?? p.pricePerMonth ?? 0,
-          priceMonthlyUsd: p.priceMonthlyUsd ?? p.pricePerMonth ?? 0,
-          isActive: p.isActive ?? true,
-          tenantCount: p.tenantCount ?? 0,
+          includedModules: p.includedModules || [],
+          enabledModules: p.includedModules || [],
+          pricePerMonth: p.priceMonthlyUsd ?? 0,
+          priceMonthlyUsd: p.priceMonthlyUsd ?? 0,
+          isActive: true,
+          tenantCount: 0,
         }));
         this.packages.set(mapped);
         this.isLoading.set(false);

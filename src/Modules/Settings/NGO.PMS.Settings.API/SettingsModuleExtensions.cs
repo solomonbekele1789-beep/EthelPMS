@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NGO.PMS.Settings.Application.Abstractions;
 using NGO.PMS.Settings.Infrastructure.Persistence;
+using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.SharedKernel.Persistence;
 
 namespace NGO.PMS.Settings.API;
@@ -27,6 +28,7 @@ public static class SettingsModuleExtensions
         });
 
         services.AddScoped<ISettingsDbContext>(sp => sp.GetRequiredService<SettingsDbContext>());
+        services.AddScoped<OutboxWriter<SettingsDbContext>>();
 
         return services;
     }

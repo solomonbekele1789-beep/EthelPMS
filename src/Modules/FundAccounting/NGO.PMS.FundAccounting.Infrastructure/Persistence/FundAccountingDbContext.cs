@@ -18,6 +18,8 @@ public class FundAccountingDbContext : MultiTenantDbContext, IFundAccountingDbCo
     public DbSet<Budget> Budgets => Set<Budget>();
     public DbSet<BudgetLine> BudgetLines => Set<BudgetLine>();
     public DbSet<BudgetRevision> BudgetRevisions => Set<BudgetRevision>();
+    public DbSet<PayableBill> PayableBills => Set<PayableBill>();
+    public DbSet<ReceivableInvoice> ReceivableInvoices => Set<ReceivableInvoice>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     public FundAccountingDbContext(DbContextOptions<FundAccountingDbContext> options, ICurrentUserService currentUser)
@@ -28,5 +30,6 @@ public class FundAccountingDbContext : MultiTenantDbContext, IFundAccountingDbCo
         modelBuilder.HasDefaultSchema("fundacct");
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(FundAccountingDbContext).Assembly);
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

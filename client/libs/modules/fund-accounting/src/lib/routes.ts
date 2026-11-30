@@ -18,43 +18,55 @@ export const fundAccountingRoutes: Routes = [
         path: 'accounts',
         loadComponent: () => import('./pages/account-list/account-list.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'fundacct.accounts.read' }
+        data: { permission: 'fundacct.accounts.read', breadcrumb: 'Chart of Accounts' }
       },
       {
         path: 'fund-codes',
         loadComponent: () => import('./pages/fund-code-list/fund-code-list.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'fundacct.funds.read' }
+        data: { permission: 'fundacct.funds.read', breadcrumb: 'Fund Codes' }
       },
       {
         path: 'journals',
         loadComponent: () => import('./pages/journal-list/journal-list.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'fundacct.journals.read' }
+        data: { permission: 'fundacct.journals.read', breadcrumb: 'Journal Entries' }
       },
       {
         path: 'journals/create',
         loadComponent: () => import('./pages/journal-create/journal-create.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'fundacct.journals.create' }
+        data: { permission: 'fundacct.journals.create', breadcrumb: 'New Journal Entry' }
       },
       {
         path: 'budgets',
         loadComponent: () => import('./pages/budget-list/budget-list.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'fundacct.budgets.read' }
+        data: { permission: 'fundacct.budgets.read', breadcrumb: 'Budgets' }
       },
       {
         path: 'budgets/create',
         loadComponent: () => import('./pages/budget-create/budget-create.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'fundacct.budgets.create' }
+        data: { permission: 'fundacct.budgets.create', breadcrumb: 'New Budget' }
       },
       {
         path: 'budgets/:id',
         loadComponent: () => import('./pages/budget-detail/budget-detail.component'),
         canActivate: [permissionGuard],
-        data: { permission: 'fundacct.budgets.read' }
+        data: { permission: 'fundacct.budgets.read', breadcrumb: 'Budget Details' }
+      },
+      {
+        path: 'statements',
+        loadComponent: () => import('./pages/financial-statements/financial-statements.component'),
+        canActivate: [permissionGuard],
+        data: { permission: 'fundacct.journals.read', breadcrumb: 'Financial Statements' }
+      },
+      {
+        path: 'subledgers',
+        loadComponent: () => import('./pages/apar-subledgers/apar-subledgers.component'),
+        canActivate: [permissionGuard],
+        data: { permission: 'fundacct.journals.read', breadcrumb: 'AP/AR Sub-Ledgers' }
       }
     ]
   }
