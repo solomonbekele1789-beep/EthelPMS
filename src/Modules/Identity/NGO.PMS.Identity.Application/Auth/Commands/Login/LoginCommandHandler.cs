@@ -68,6 +68,6 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, LoginResponse>
             user.OfficeId, office?.Name,
             roles, permissions);
 
-        return new LoginResponse(accessToken, refreshToken, profile, ExpiresIn: 21600);
+        return new LoginResponse(accessToken, refreshToken, profile, ExpiresIn: 1800);
     }
 }

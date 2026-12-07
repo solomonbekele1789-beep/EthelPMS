@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.OpenApi;
 using NGO.PMS.API.Services;
 using NGO.PMS.SharedKernel.Audit;
@@ -78,8 +79,10 @@ builder.Services.AddControllers(options =>
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
-        options.JsonSerializerOptions.Converters.Add(new NGO.PMS.SharedKernel.Api.FlexibleGuidJsonConverter());
-        options.JsonSerializerOptions.Converters.Add(new NGO.PMS.SharedKernel.Api.NullableGuidJsonConverter());
+        // FlexibleGuidJsonConverter removed from global registration — it silently coerced
+        // malformed GUIDs to DefaultCurrencyId, masking validation errors. Apply it explicitly
+        // on specific DTO properties with [JsonConverter(typeof(FlexibleGuidJsonConverter))] where needed.
+        // NullableGuidJsonConverter removed — System.Text.Json handles Guid? correctly by default.
     });
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -508,9 +511,38 @@ if (app.Environment.IsDevelopment())
 }
 
 // ── Middleware Pipeline (order matters!) ──────────────────
+
+// Trust X-Forwarded-For / X-Forwarded-Proto from reverse proxy (nginx, AWS ALB).
+// Must come before UseHttpsRedirection so that the scheme is correct before redirect logic.
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+});
+
+if (!app.Environment.IsDevelopment())
+{
+    // HSTS: tell browsers to use HTTPS for 1 year, include subdomains.
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+
 app.UseExceptionHandler();
 app.UseSerilogRequestLogging();
 app.UseMiddleware<CorrelationIdMiddleware>();
+
+// Security response headers (OWASP recommended baseline)
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers["X-Content-Type-Options"]   = "nosniff";
+    ctx.Response.Headers["X-Frame-Options"]          = "DENY";
+    ctx.Response.Headers["Referrer-Policy"]          = "strict-origin-when-cross-origin";
+    ctx.Response.Headers["X-Permitted-Cross-Domain-Policies"] = "none";
+    ctx.Response.Headers["Permissions-Policy"]       = "geolocation=(), microphone=(), camera=()";
+    ctx.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+    // CSP: API-only service, no HTML rendering needed; restrict to same-origin.
+    ctx.Response.Headers["Content-Security-Policy"]  = "default-src 'self'";
+    await next(ctx);
+});
 
 if (app.Environment.IsDevelopment())
 {

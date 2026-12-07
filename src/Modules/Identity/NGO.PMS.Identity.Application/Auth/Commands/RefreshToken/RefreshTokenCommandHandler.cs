@@ -57,6 +57,6 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, L
             user.OfficeId, office?.Name,
             roles, permissions);
 
-        return new LoginResponse(accessToken, newRefreshToken, profile, ExpiresIn: 21600);
+        return new LoginResponse(accessToken, newRefreshToken, profile, ExpiresIn: 1800);
     }
 }

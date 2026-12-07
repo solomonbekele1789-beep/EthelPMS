@@ -66,29 +66,34 @@ public class CreateUserCommandHandler : IRequestHandler<CreateUserCommand, Guid>
             });
         }
 
+        string? setupEmailToken = null;
+
         if (!string.IsNullOrWhiteSpace(request.Password))
         {
             user.SetPassword(_passwordHasher.Hash(request.Password));
         }
         else
         {
-            // Generate setup password token
-            var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
+            // Generate setup password token — email is sent after commit so the token exists in DB first
+            setupEmailToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
             var tokenHash = Convert.ToBase64String(
-                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)));
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(setupEmailToken)));
 
-            var setupToken = new PasswordResetToken
+            await _db.PasswordResetTokens.AddAsync(new PasswordResetToken
             {
                 UserId = user.Id,
                 TokenHash = tokenHash,
+                Purpose = "password_setup",
                 ExpiresAt = DateTimeOffset.UtcNow.AddHours(48)
-            };
-            await _db.PasswordResetTokens.AddAsync(setupToken, cancellationToken);
-            await _emailService.SendPasswordSetupEmailAsync(user.Email, user.FirstName, token, cancellationToken);
+            }, cancellationToken);
         }
 
         _db.Users.Add(user);
         await _db.SaveChangesAsync(cancellationToken);
+
+        // Send email after successful commit so the token is persisted before the link is sent
+        if (setupEmailToken is not null)
+            await _emailService.SendPasswordSetupEmailAsync(user.Email, user.FirstName, setupEmailToken, cancellationToken);
 
         return user.Id;
     }

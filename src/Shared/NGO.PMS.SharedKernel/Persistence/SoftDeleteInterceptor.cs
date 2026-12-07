@@ -6,8 +6,9 @@ namespace NGO.PMS.SharedKernel.Persistence;
 
 /// <summary>
 /// Converts hard deletes to soft deletes for entities implementing ISoftDeletable.
+/// Sets DeletedBy from ICurrentUserService so the audit trail shows who deleted the record.
 /// </summary>
-public class SoftDeleteInterceptor : SaveChangesInterceptor
+public class SoftDeleteInterceptor(ICurrentUserService currentUser) : SaveChangesInterceptor
 {
     public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
         DbContextEventData eventData,
@@ -16,6 +17,8 @@ public class SoftDeleteInterceptor : SaveChangesInterceptor
     {
         if (eventData.Context is null) return base.SavingChangesAsync(eventData, result, cancellationToken);
 
+        var deletedBy = currentUser.IsAuthenticated ? currentUser.Email : null;
+
         foreach (var entry in eventData.Context.ChangeTracker.Entries<ISoftDeletable>())
         {
             if (entry.State != EntityState.Deleted) continue;
@@ -23,6 +26,7 @@ public class SoftDeleteInterceptor : SaveChangesInterceptor
             entry.State = EntityState.Modified;
             entry.Entity.IsDeleted = true;
             entry.Entity.DeletedAt = DateTimeOffset.UtcNow;
+            entry.Entity.DeletedBy = deletedBy;
         }
 
         return base.SavingChangesAsync(eventData, result, cancellationToken);

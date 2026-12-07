@@ -56,7 +56,7 @@ public class JwtTokenService : IJwtTokenService
             claims.Add(new Claim("perm_hash", permHash));
         }
 
-        var expMinutes = int.TryParse(_config["JwtSettings:AccessTokenExpirationMinutes"], out var m) ? m : 360;
+        var expMinutes = int.TryParse(_config["JwtSettings:AccessTokenExpirationMinutes"], out var m) ? m : 30;
 
         var token = new JwtSecurityToken(
             issuer: _config["JwtSettings:Issuer"],

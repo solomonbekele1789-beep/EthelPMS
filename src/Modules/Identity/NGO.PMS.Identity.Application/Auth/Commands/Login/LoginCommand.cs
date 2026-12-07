@@ -8,7 +8,7 @@ public record LoginResponse(
     string AccessToken,
     string RefreshToken,
     LoginUserProfile User,
-    int ExpiresIn = 21600);
+    int ExpiresIn = 1800);
 
 public record LoginUserProfile(
     Guid Id,

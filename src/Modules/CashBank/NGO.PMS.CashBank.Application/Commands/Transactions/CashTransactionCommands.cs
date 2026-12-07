@@ -5,6 +5,7 @@ using NGO.PMS.CashBank.Application.Abstractions;
 using NGO.PMS.CashBank.Domain.Entities;
 using NGO.PMS.CashBank.Domain.Enums;
 using NGO.PMS.SharedKernel.Domain;
+using NGO.PMS.SharedKernel.Exceptions;
 
 namespace NGO.PMS.CashBank.Application.Commands.Transactions;
 
@@ -52,7 +53,7 @@ public sealed class CreateCashTransactionCommandHandler : IRequestHandler<Create
     {
         var accountExists = await _db.BankAccounts.AnyAsync(x => x.Id == request.BankAccountId && x.IsActive, cancellationToken);
         if (!accountExists)
-            throw new KeyNotFoundException($"Active bank account {request.BankAccountId} not found.");
+            throw new NotFoundException("BankAccount", request.BankAccountId);
 
         var tx = CashTransaction.Create(
             request.VoucherNumber,
@@ -92,7 +93,7 @@ public sealed class ApproveCashTransactionCommandHandler : IRequestHandler<Appro
     public async Task Handle(ApproveCashTransactionCommand request, CancellationToken cancellationToken)
     {
         var tx = await _db.CashTransactions.FirstOrDefaultAsync(x => x.Id == request.Id, cancellationToken)
-            ?? throw new KeyNotFoundException($"Cash transaction {request.Id} not found.");
+            ?? throw new NotFoundException("CashTransaction", request.Id);
 
         tx.Approve(_currentUser.UserId);
         await _db.SaveChangesAsync(cancellationToken);
@@ -110,10 +111,10 @@ public sealed class PostCashTransactionCommandHandler : IRequestHandler<PostCash
     public async Task Handle(PostCashTransactionCommand request, CancellationToken cancellationToken)
     {
         var tx = await _db.CashTransactions.FirstOrDefaultAsync(x => x.Id == request.Id, cancellationToken)
-            ?? throw new KeyNotFoundException($"Cash transaction {request.Id} not found.");
+            ?? throw new NotFoundException("CashTransaction", request.Id);
 
         var account = await _db.BankAccounts.FirstOrDefaultAsync(x => x.Id == tx.BankAccountId, cancellationToken)
-            ?? throw new KeyNotFoundException($"Bank account {tx.BankAccountId} not found.");
+            ?? throw new NotFoundException("BankAccount", tx.BankAccountId);
 
         tx.Post();
         account.ApplyBalanceDelta(tx.GetSignedBalanceDelta());
@@ -132,7 +133,7 @@ public sealed class VoidCashTransactionCommandHandler : IRequestHandler<VoidCash
     public async Task Handle(VoidCashTransactionCommand request, CancellationToken cancellationToken)
     {
         var tx = await _db.CashTransactions.FirstOrDefaultAsync(x => x.Id == request.Id, cancellationToken)
-            ?? throw new KeyNotFoundException($"Cash transaction {request.Id} not found.");
+            ?? throw new NotFoundException("CashTransaction", request.Id);
 
         var wasPosted = tx.Status == CashTransactionStatus.Posted;
         tx.Void();

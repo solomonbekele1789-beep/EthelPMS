@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using NGO.PMS.CashBank.Application.Abstractions;
 using NGO.PMS.CashBank.Domain.Entities;
 using NGO.PMS.SharedKernel.Domain;
+using NGO.PMS.SharedKernel.Exceptions;
 
 namespace NGO.PMS.CashBank.Application.Commands.PettyCash;
 
@@ -81,7 +82,7 @@ public sealed class ReplenishPettyCashCommandHandler : IRequestHandler<Replenish
     public async Task Handle(ReplenishPettyCashCommand request, CancellationToken cancellationToken)
     {
         var fund = await _db.PettyCashFunds.FirstOrDefaultAsync(x => x.Id == request.FundId, cancellationToken)
-            ?? throw new KeyNotFoundException($"Petty cash fund {request.FundId} not found.");
+            ?? throw new NotFoundException("PettyCashFund", request.FundId);
 
         fund.Replenish(request.Amount);
         await _db.SaveChangesAsync(cancellationToken);

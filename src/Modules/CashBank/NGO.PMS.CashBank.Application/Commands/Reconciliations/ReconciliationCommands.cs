@@ -5,6 +5,7 @@ using NGO.PMS.CashBank.Application.Abstractions;
 using NGO.PMS.CashBank.Domain.Entities;
 using NGO.PMS.CashBank.Domain.Enums;
 using NGO.PMS.SharedKernel.Domain;
+using NGO.PMS.SharedKernel.Exceptions;
 
 namespace NGO.PMS.CashBank.Application.Commands.Reconciliations;
 
@@ -39,7 +40,7 @@ public sealed class StartBankReconciliationCommandHandler : IRequestHandler<Star
     public async Task<Guid> Handle(StartBankReconciliationCommand request, CancellationToken cancellationToken)
     {
         var account = await _db.BankAccounts.FirstOrDefaultAsync(x => x.Id == request.BankAccountId, cancellationToken)
-            ?? throw new KeyNotFoundException($"Bank account {request.BankAccountId} not found.");
+            ?? throw new NotFoundException("BankAccount", request.BankAccountId);
 
         var reconciliation = BankReconciliation.Create(
             request.BankAccountId,
@@ -76,7 +77,7 @@ public sealed class CompleteBankReconciliationCommandHandler : IRequestHandler<C
     public async Task Handle(CompleteBankReconciliationCommand request, CancellationToken cancellationToken)
     {
         var rec = await _db.BankReconciliations.FirstOrDefaultAsync(x => x.Id == request.ReconciliationId, cancellationToken)
-            ?? throw new KeyNotFoundException($"Bank reconciliation {request.ReconciliationId} not found.");
+            ?? throw new NotFoundException("BankReconciliation", request.ReconciliationId);
 
         if (request.ClearedTransactionIds.Count > 0)
         {

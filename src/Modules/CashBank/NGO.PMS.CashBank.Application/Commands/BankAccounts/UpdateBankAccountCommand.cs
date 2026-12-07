@@ -2,6 +2,7 @@ using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using NGO.PMS.CashBank.Application.Abstractions;
+using NGO.PMS.SharedKernel.Exceptions;
 
 namespace NGO.PMS.CashBank.Application.Commands.BankAccounts;
 
@@ -34,7 +35,7 @@ public sealed class UpdateBankAccountCommandHandler : IRequestHandler<UpdateBank
     public async Task Handle(UpdateBankAccountCommand request, CancellationToken cancellationToken)
     {
         var account = await _db.BankAccounts.FirstOrDefaultAsync(x => x.Id == request.Id, cancellationToken)
-            ?? throw new KeyNotFoundException($"Bank account {request.Id} not found.");
+            ?? throw new NotFoundException("BankAccount", request.Id);
 
         account.Update(
             request.AccountName,
