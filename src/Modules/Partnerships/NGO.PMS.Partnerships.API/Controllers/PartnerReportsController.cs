@@ -25,7 +25,7 @@ public class PartnerReportsController : ControllerBase
     [RequirePermission("partnerships.reports.create")]
     public async Task<IActionResult> Create(CreatePartnerReportCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(GetById), new { id }, new { id });
     }
 
@@ -34,19 +34,19 @@ public class PartnerReportsController : ControllerBase
     public async Task<IActionResult> List(
         [FromQuery] Guid? subGranteeId,
         [FromQuery] ReportStatus? status)
-        => Ok(await _sender.Send(new GetPartnerReportsQuery(subGranteeId, status)));
+        => Ok(await _sender.Send(new GetPartnerReportsQuery(subGranteeId, status), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("partnerships.reports.read")]
     public async Task<IActionResult> GetById(Guid id)
-        => Ok(await _sender.Send(new GetPartnerReportByIdQuery(id)));
+        => Ok(await _sender.Send(new GetPartnerReportByIdQuery(id), HttpContext.RequestAborted));
 
     [HttpPut("{id:guid}/submit")]
     [RequirePermission("partnerships.reports.update")]
     public async Task<IActionResult> Submit(Guid id, SubmitPartnerReportCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -55,7 +55,7 @@ public class PartnerReportsController : ControllerBase
     public async Task<IActionResult> Review(Guid id, ReviewPartnerReportCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

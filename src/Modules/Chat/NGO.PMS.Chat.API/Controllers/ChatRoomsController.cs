@@ -24,7 +24,7 @@ public class ChatRoomsController : ControllerBase
     [RequirePermission("chat.rooms.read")]
     public async Task<IActionResult> List([FromQuery] ListChatRoomsQuery query)
     {
-        var result = await _sender.Send(query);
+        var result = await _sender.Send(query, HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -32,7 +32,7 @@ public class ChatRoomsController : ControllerBase
     [RequirePermission("chat.rooms.read")]
     public async Task<IActionResult> Get(Guid id)
     {
-        var result = await _sender.Send(new GetChatRoomQuery(id));
+        var result = await _sender.Send(new GetChatRoomQuery(id), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -40,7 +40,7 @@ public class ChatRoomsController : ControllerBase
     [RequirePermission("chat.rooms.create")]
     public async Task<IActionResult> Create(CreateChatRoomCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -51,7 +51,7 @@ public class ChatRoomsController : ControllerBase
         if (id != command.ChatRoomId)
             return BadRequest("Route id does not match command ChatRoomId.");
 
-        var participantId = await _sender.Send(command);
+        var participantId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = participantId });
     }
 
@@ -59,7 +59,7 @@ public class ChatRoomsController : ControllerBase
     [RequirePermission("chat.rooms.manage")]
     public async Task<IActionResult> RemoveParticipant(Guid id, Guid userId)
     {
-        await _sender.Send(new RemoveParticipantCommand(id, userId));
+        await _sender.Send(new RemoveParticipantCommand(id, userId), HttpContext.RequestAborted);
         return NoContent();
     }
 }

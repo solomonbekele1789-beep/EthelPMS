@@ -21,7 +21,7 @@ public class RiskCategoriesController : ControllerBase
     [RequirePermission("risk.categories.read")]
     public async Task<IActionResult> List()
     {
-        var result = await _sender.Send(new ListRiskCategoriesQuery());
+        var result = await _sender.Send(new ListRiskCategoriesQuery(), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -29,7 +29,7 @@ public class RiskCategoriesController : ControllerBase
     [RequirePermission("risk.categories.create")]
     public async Task<IActionResult> Create(CreateRiskCategoryCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/risk-categories/{id}", new { id });
     }
 }

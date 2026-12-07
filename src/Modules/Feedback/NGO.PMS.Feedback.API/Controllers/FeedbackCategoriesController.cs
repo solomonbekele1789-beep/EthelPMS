@@ -21,14 +21,14 @@ public class FeedbackCategoriesController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> List()
     {
-        var result = await _sender.Send(new ListFeedbackCategoriesQuery());
+        var result = await _sender.Send(new ListFeedbackCategoriesQuery(), HttpContext.RequestAborted);
         return Ok(result);
     }
 
     [HttpPost]
     public async Task<IActionResult> Create(CreateFeedbackCategoryCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(List), new { id }, new { id });
     }
 
@@ -38,7 +38,7 @@ public class FeedbackCategoriesController : ControllerBase
         if (id != command.Id)
             return BadRequest("Route id does not match command id.");
 
-        var result = await _sender.Send(command);
+        var result = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = result });
     }
 }

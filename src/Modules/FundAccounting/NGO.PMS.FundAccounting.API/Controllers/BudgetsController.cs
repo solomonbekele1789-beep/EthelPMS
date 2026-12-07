@@ -22,13 +22,13 @@ public class BudgetsController : ControllerBase
     [HttpGet("{id:guid}")]
     [RequirePermission("fundacct.budgets.read")]
     public async Task<IActionResult> Get(Guid id)
-        => Ok(await _sender.Send(new GetBudgetQuery(id)));
+        => Ok(await _sender.Send(new GetBudgetQuery(id), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("fundacct.budgets.create")]
     public async Task<IActionResult> Create(CreateBudgetCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -37,7 +37,7 @@ public class BudgetsController : ControllerBase
     public async Task<IActionResult> AddLine(Guid id, AddBudgetLineCommand command)
     {
         if (id != command.BudgetId) return BadRequest();
-        var lineId = await _sender.Send(command);
+        var lineId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/budgets/{id}/lines/{lineId}", new { id = lineId });
     }
 
@@ -45,7 +45,7 @@ public class BudgetsController : ControllerBase
     [RequirePermission("fundacct.budgets.update")]
     public async Task<IActionResult> Submit(Guid id)
     {
-        await _sender.Send(new SubmitBudgetCommand(id));
+        await _sender.Send(new SubmitBudgetCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -53,7 +53,7 @@ public class BudgetsController : ControllerBase
     [RequirePermission("fundacct.budgets.approve")]
     public async Task<IActionResult> Approve(Guid id)
     {
-        await _sender.Send(new ApproveBudgetCommand(id));
+        await _sender.Send(new ApproveBudgetCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

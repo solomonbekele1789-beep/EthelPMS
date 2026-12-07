@@ -19,7 +19,7 @@ public class InvoicesController : ControllerBase
     [RequirePermission("procurement.invoices.create")]
     public async Task<IActionResult> Create(CreateSupplierInvoiceCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/supplier-invoices/{id}", new { id });
     }
 }

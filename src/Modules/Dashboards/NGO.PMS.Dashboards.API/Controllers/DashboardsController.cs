@@ -24,7 +24,7 @@ public class DashboardsController : ControllerBase
     [RequirePermission("dashboards.configs.create")]
     public async Task<IActionResult> Create(CreateDashboardCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -32,7 +32,7 @@ public class DashboardsController : ControllerBase
     [RequirePermission("dashboards.configs.read")]
     public async Task<IActionResult> List()
     {
-        var result = await _sender.Send(new GetDashboardsQuery());
+        var result = await _sender.Send(new GetDashboardsQuery(), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -40,7 +40,7 @@ public class DashboardsController : ControllerBase
     [RequirePermission("dashboards.configs.read")]
     public async Task<IActionResult> Get(Guid id)
     {
-        var result = await _sender.Send(new GetDashboardByIdQuery(id));
+        var result = await _sender.Send(new GetDashboardByIdQuery(id), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -51,7 +51,7 @@ public class DashboardsController : ControllerBase
         if (id != command.Id)
             return BadRequest("Route id does not match command Id.");
 
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -59,7 +59,7 @@ public class DashboardsController : ControllerBase
     [RequirePermission("dashboards.configs.delete")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        await _sender.Send(new DeleteDashboardCommand(id));
+        await _sender.Send(new DeleteDashboardCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

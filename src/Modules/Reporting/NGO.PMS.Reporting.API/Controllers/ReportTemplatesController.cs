@@ -23,18 +23,18 @@ public class ReportTemplatesController : ControllerBase
     [HttpGet]
     [RequirePermission("reporting.templates.read")]
     public async Task<IActionResult> List([FromQuery] ReportType? reportType)
-        => Ok(await _sender.Send(new ListReportTemplatesQuery(reportType)));
+        => Ok(await _sender.Send(new ListReportTemplatesQuery(reportType), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("reporting.templates.read")]
     public async Task<IActionResult> Get(Guid id)
-        => Ok(await _sender.Send(new GetReportTemplateQuery(id)));
+        => Ok(await _sender.Send(new GetReportTemplateQuery(id), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("reporting.templates.create")]
     public async Task<IActionResult> Create(CreateReportTemplateCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/report-templates/{id}", new { id });
     }
 
@@ -43,7 +43,7 @@ public class ReportTemplatesController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateReportTemplateCommand command)
     {
         if (id != command.TemplateId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -52,7 +52,7 @@ public class ReportTemplatesController : ControllerBase
     public async Task<IActionResult> AddSection(Guid id, AddTemplateSectionCommand command)
     {
         if (id != command.ReportTemplateId) return BadRequest();
-        var sectionId = await _sender.Send(command);
+        var sectionId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/report-templates/{id}/sections/{sectionId}", new { id = sectionId });
     }
 }

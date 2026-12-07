@@ -20,7 +20,7 @@ public class TaskListsController : ControllerBase
     [RequirePermission("tasks.lists.create")]
     public async Task<IActionResult> Create(CreateTaskListCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/task-lists/{id}", new { id });
     }
 }

@@ -41,7 +41,7 @@ public class TasksController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
     {
-        var result = await _sender.Send(new ListTasksQuery(boardId, listId, projectId, status, assignedToUserId, search, page, pageSize));
+        var result = await _sender.Send(new ListTasksQuery(boardId, listId, projectId, status, assignedToUserId, search, page, pageSize), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -49,7 +49,7 @@ public class TasksController : ControllerBase
     [RequirePermission("tasks.tasks.read")]
     public async Task<IActionResult> Get(Guid id)
     {
-        var result = await _sender.Send(new GetTaskQuery(id));
+        var result = await _sender.Send(new GetTaskQuery(id), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -57,7 +57,7 @@ public class TasksController : ControllerBase
     [RequirePermission("tasks.tasks.create")]
     public async Task<IActionResult> Create(CreateTaskCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -66,7 +66,7 @@ public class TasksController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateTaskCommand command)
     {
         if (id != command.TaskId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -75,7 +75,7 @@ public class TasksController : ControllerBase
     public async Task<IActionResult> UpdateStatus(Guid id, UpdateTaskStatusCommand command)
     {
         if (id != command.TaskId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -84,7 +84,7 @@ public class TasksController : ControllerBase
     public async Task<IActionResult> UpdateProgress(Guid id, UpdateTaskProgressCommand command)
     {
         if (id != command.TaskId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -93,7 +93,7 @@ public class TasksController : ControllerBase
     public async Task<IActionResult> Assign(Guid id, AssignTaskCommand command)
     {
         if (id != command.TaskId) return BadRequest();
-        var assignmentId = await _sender.Send(command);
+        var assignmentId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = assignmentId });
     }
 
@@ -102,7 +102,7 @@ public class TasksController : ControllerBase
     public async Task<IActionResult> Move(Guid id, MoveTaskCommand command)
     {
         if (id != command.TaskId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -111,7 +111,7 @@ public class TasksController : ControllerBase
     public async Task<IActionResult> AddComment(Guid id, AddTaskCommentCommand command)
     {
         if (id != command.TaskItemId) return BadRequest();
-        var commentId = await _sender.Send(command);
+        var commentId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = commentId });
     }
 
@@ -119,7 +119,7 @@ public class TasksController : ControllerBase
     [RequirePermission("tasks.comments.read")]
     public async Task<IActionResult> ListComments(Guid id)
     {
-        var result = await _sender.Send(new ListTaskCommentsQuery(id));
+        var result = await _sender.Send(new ListTaskCommentsQuery(id), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -128,7 +128,7 @@ public class TasksController : ControllerBase
     public async Task<IActionResult> SubmitForApproval(Guid id, SubmitTaskForApprovalCommand command)
     {
         if (id != command.TaskId) return BadRequest();
-        var logId = await _sender.Send(command);
+        var logId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = logId });
     }
 
@@ -137,7 +137,7 @@ public class TasksController : ControllerBase
     public async Task<IActionResult> Approve(Guid id, ApproveTaskCommand command)
     {
         if (id != command.TaskId) return BadRequest();
-        var logId = await _sender.Send(command);
+        var logId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = logId });
     }
 
@@ -146,7 +146,7 @@ public class TasksController : ControllerBase
     public async Task<IActionResult> Reject(Guid id, RejectTaskCommand command)
     {
         if (id != command.TaskId) return BadRequest();
-        var logId = await _sender.Send(command);
+        var logId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = logId });
     }
 }

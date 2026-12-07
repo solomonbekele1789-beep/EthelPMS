@@ -26,7 +26,7 @@ public class GraduationTrackingController : ControllerBase
     [HttpGet("pipeline/{projectId:guid}")]
     [RequirePermission("graduation.tracking.manage")]
     public async Task<IActionResult> GetPipeline(Guid projectId)
-        => Ok(await _sender.Send(new GetGraduationPipelineQuery(projectId)));
+        => Ok(await _sender.Send(new GetGraduationPipelineQuery(projectId), HttpContext.RequestAborted));
 
     // ── Assessments ─────────────────────────────────────
 
@@ -34,7 +34,7 @@ public class GraduationTrackingController : ControllerBase
     [RequirePermission("graduation.tracking.manage")]
     public async Task<IActionResult> RecordAssessment(RecordAssessmentCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/graduation-tracking/assessments/{id}", new { id });
     }
 
@@ -43,7 +43,7 @@ public class GraduationTrackingController : ControllerBase
     public async Task<IActionResult> ListAssessments(
         Guid participantId,
         [FromQuery] Guid? benchmarkId)
-        => Ok(await _sender.Send(new ListAssessmentsQuery(participantId, benchmarkId)));
+        => Ok(await _sender.Send(new ListAssessmentsQuery(participantId, benchmarkId), HttpContext.RequestAborted));
 
     // ── Decisions ────────────────────────────────────────
 
@@ -52,13 +52,13 @@ public class GraduationTrackingController : ControllerBase
     public async Task<IActionResult> ListDecisions(
         [FromQuery] Guid? projectId,
         [FromQuery] Guid? participantId)
-        => Ok(await _sender.Send(new ListDecisionsQuery(projectId, participantId)));
+        => Ok(await _sender.Send(new ListDecisionsQuery(projectId, participantId), HttpContext.RequestAborted));
 
     [HttpPost("decisions")]
     [RequirePermission("graduation.tracking.manage")]
     public async Task<IActionResult> CreateDecision(CreateGraduationDecisionCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/graduation-tracking/decisions/{id}", new { id });
     }
 
@@ -66,7 +66,7 @@ public class GraduationTrackingController : ControllerBase
     [RequirePermission("graduation.tracking.approve")]
     public async Task<IActionResult> Approve(Guid id)
     {
-        await _sender.Send(new ApproveGraduationCommand(id));
+        await _sender.Send(new ApproveGraduationCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -75,7 +75,7 @@ public class GraduationTrackingController : ControllerBase
     public async Task<IActionResult> Reject(Guid id, RejectGraduationCommand command)
     {
         if (id != command.DecisionId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

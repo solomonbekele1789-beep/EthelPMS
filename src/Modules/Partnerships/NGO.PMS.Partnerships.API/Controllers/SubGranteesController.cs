@@ -27,7 +27,7 @@ public class SubGranteesController : ControllerBase
     [RequirePermission("partnerships.subgrantees.create")]
     public async Task<IActionResult> Register(RegisterSubGranteeCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(GetById), new { id }, new { id });
     }
 
@@ -36,19 +36,19 @@ public class SubGranteesController : ControllerBase
     public async Task<IActionResult> List(
         [FromQuery] PartnerStatus? status,
         [FromQuery] PartnerType? partnerType)
-        => Ok(await _sender.Send(new GetSubGranteesQuery(status, partnerType)));
+        => Ok(await _sender.Send(new GetSubGranteesQuery(status, partnerType), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("partnerships.subgrantees.read")]
     public async Task<IActionResult> GetById(Guid id)
-        => Ok(await _sender.Send(new GetSubGranteeByIdQuery(id)));
+        => Ok(await _sender.Send(new GetSubGranteeByIdQuery(id), HttpContext.RequestAborted));
 
     [HttpPut("{id:guid}")]
     [RequirePermission("partnerships.subgrantees.update")]
     public async Task<IActionResult> Update(Guid id, UpdateSubGranteeCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -56,7 +56,7 @@ public class SubGranteesController : ControllerBase
     [RequirePermission("partnerships.subgrantees.update")]
     public async Task<IActionResult> Activate(Guid id)
     {
-        await _sender.Send(new ActivateSubGranteeCommand(id));
+        await _sender.Send(new ActivateSubGranteeCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -64,7 +64,7 @@ public class SubGranteesController : ControllerBase
     [RequirePermission("partnerships.subgrantees.update")]
     public async Task<IActionResult> Suspend(Guid id)
     {
-        await _sender.Send(new SuspendSubGranteeCommand(id));
+        await _sender.Send(new SuspendSubGranteeCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -73,7 +73,7 @@ public class SubGranteesController : ControllerBase
     public async Task<IActionResult> AssessRisk(Guid id, AssessPartnerRiskCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

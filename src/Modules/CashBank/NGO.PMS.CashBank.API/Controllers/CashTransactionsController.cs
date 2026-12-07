@@ -23,13 +23,13 @@ public class CashTransactionsController : ControllerBase
         [FromQuery] Guid? bankAccountId = null,
         [FromQuery] CashTransactionStatus? status = null,
         [FromQuery] bool? isReconciled = null)
-        => Ok(await _sender.Send(new ListCashTransactionsQuery(bankAccountId, status, isReconciled)));
+        => Ok(await _sender.Send(new ListCashTransactionsQuery(bankAccountId, status, isReconciled), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("cashbank.transactions.create")]
     public async Task<IActionResult> Create(CreateCashTransactionCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/cash-bank/transactions/{id}", new { id });
     }
 
@@ -37,7 +37,7 @@ public class CashTransactionsController : ControllerBase
     [RequirePermission("cashbank.transactions.approve")]
     public async Task<IActionResult> Approve(Guid id)
     {
-        await _sender.Send(new ApproveCashTransactionCommand(id));
+        await _sender.Send(new ApproveCashTransactionCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -45,7 +45,7 @@ public class CashTransactionsController : ControllerBase
     [RequirePermission("cashbank.transactions.post")]
     public async Task<IActionResult> Post(Guid id)
     {
-        await _sender.Send(new PostCashTransactionCommand(id));
+        await _sender.Send(new PostCashTransactionCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -53,7 +53,7 @@ public class CashTransactionsController : ControllerBase
     [RequirePermission("cashbank.transactions.void")]
     public async Task<IActionResult> Void(Guid id)
     {
-        await _sender.Send(new VoidCashTransactionCommand(id));
+        await _sender.Send(new VoidCashTransactionCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

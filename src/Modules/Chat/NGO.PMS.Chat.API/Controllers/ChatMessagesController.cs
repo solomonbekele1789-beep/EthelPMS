@@ -24,7 +24,7 @@ public class ChatMessagesController : ControllerBase
     [RequirePermission("chat.messages.read")]
     public async Task<IActionResult> List([FromQuery] ListMessagesQuery query)
     {
-        var result = await _sender.Send(query);
+        var result = await _sender.Send(query, HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -32,7 +32,7 @@ public class ChatMessagesController : ControllerBase
     [RequirePermission("chat.messages.send")]
     public async Task<IActionResult> Send(SendMessageCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/chat-messages/{id}", new { id });
     }
 
@@ -43,7 +43,7 @@ public class ChatMessagesController : ControllerBase
         if (id != command.MessageId)
             return BadRequest("Route id does not match command MessageId.");
 
-        var messageId = await _sender.Send(command);
+        var messageId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = messageId });
     }
 
@@ -51,7 +51,7 @@ public class ChatMessagesController : ControllerBase
     [RequirePermission("chat.messages.delete")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        await _sender.Send(new DeleteMessageCommand(id));
+        await _sender.Send(new DeleteMessageCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -62,7 +62,7 @@ public class ChatMessagesController : ControllerBase
         if (id != command.MessageId)
             return BadRequest("Route id does not match command MessageId.");
 
-        var messageId = await _sender.Send(command);
+        var messageId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = messageId });
     }
 }

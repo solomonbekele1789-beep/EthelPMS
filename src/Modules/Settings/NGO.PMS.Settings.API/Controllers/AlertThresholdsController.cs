@@ -23,7 +23,7 @@ public class AlertThresholdsController : ControllerBase
     [RequirePermission("settings.alerts.create")]
     public async Task<IActionResult> Create([FromBody] CreateAlertThresholdCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(List), null, new { id });
     }
 
@@ -31,7 +31,7 @@ public class AlertThresholdsController : ControllerBase
     [RequirePermission("settings.alerts.read")]
     public async Task<IActionResult> List([FromQuery] string? module = null)
     {
-        var result = await _sender.Send(new GetAlertThresholdsQuery(module));
+        var result = await _sender.Send(new GetAlertThresholdsQuery(module), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -42,7 +42,7 @@ public class AlertThresholdsController : ControllerBase
         if (id != command.Id)
             return BadRequest("Route id does not match command Id.");
 
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -50,7 +50,7 @@ public class AlertThresholdsController : ControllerBase
     [RequirePermission("settings.alerts.delete")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        await _sender.Send(new DeleteAlertThresholdCommand(id));
+        await _sender.Send(new DeleteAlertThresholdCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

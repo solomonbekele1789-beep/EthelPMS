@@ -23,21 +23,21 @@ public class KbCategoriesController : ControllerBase
     [RequirePermission("knowledge.categories.create")]
     public async Task<IActionResult> Create(CreateCategoryCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(GetAll), new { id }, new { id });
     }
 
     [HttpGet]
     [RequirePermission("knowledge.categories.read")]
     public async Task<IActionResult> GetAll()
-        => Ok(await _sender.Send(new GetCategoriesQuery()));
+        => Ok(await _sender.Send(new GetCategoriesQuery(), HttpContext.RequestAborted));
 
     [HttpPut("{id:guid}")]
     [RequirePermission("knowledge.categories.update")]
     public async Task<IActionResult> Update(Guid id, UpdateCategoryCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -45,7 +45,7 @@ public class KbCategoriesController : ControllerBase
     [RequirePermission("knowledge.categories.delete")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        await _sender.Send(new DeleteCategoryCommand(id));
+        await _sender.Send(new DeleteCategoryCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

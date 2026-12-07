@@ -19,7 +19,7 @@ public class PaymentsController : ControllerBase
     [RequirePermission("procurement.payments.create")]
     public async Task<IActionResult> Create(CreatePaymentRequestCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/payment-requests/{id}", new { id });
     }
 }

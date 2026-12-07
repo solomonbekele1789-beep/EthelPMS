@@ -27,18 +27,18 @@ public class DonorsController : ControllerBase
         [FromQuery] string? search,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListDonorsQuery(isActive, search, page, pageSize)));
+        => Ok(await _sender.Send(new ListDonorsQuery(isActive, search, page, pageSize), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("donors.donors.read")]
     public async Task<IActionResult> Get(Guid id)
-        => Ok(await _sender.Send(new GetDonorQuery(id)));
+        => Ok(await _sender.Send(new GetDonorQuery(id), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("donors.donors.create")]
     public async Task<IActionResult> Create(CreateDonorCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -47,7 +47,7 @@ public class DonorsController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateDonorCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -56,7 +56,7 @@ public class DonorsController : ControllerBase
     public async Task<IActionResult> AddContact(Guid donorId, AddDonorContactCommand command)
     {
         if (donorId != command.DonorId) return BadRequest();
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/donors/{donorId}/contacts/{id}", new { id });
     }
 }

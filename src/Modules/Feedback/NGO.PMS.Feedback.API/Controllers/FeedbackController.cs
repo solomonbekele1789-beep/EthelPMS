@@ -36,14 +36,15 @@ public class FeedbackController : ControllerBase
         [FromQuery] int pageSize = 20)
     {
         var result = await _sender.Send(new ListFeedbackItemsQuery(
-            status, type, feedbackCategoryId, projectId, isConfidential, page, pageSize));
+            status, type, feedbackCategoryId, projectId, isConfidential, page, pageSize),
+            HttpContext.RequestAborted);
         return Ok(result);
     }
 
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id)
     {
-        var result = await _sender.Send(new GetFeedbackItemQuery(id));
+        var result = await _sender.Send(new GetFeedbackItemQuery(id), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -51,14 +52,14 @@ public class FeedbackController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Submit(SubmitFeedbackCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
     [HttpPost("{id:guid}/acknowledge")]
     public async Task<IActionResult> Acknowledge(Guid id)
     {
-        var result = await _sender.Send(new AcknowledgeFeedbackCommand(id));
+        var result = await _sender.Send(new AcknowledgeFeedbackCommand(id), HttpContext.RequestAborted);
         return Ok(new { id = result });
     }
 
@@ -68,7 +69,7 @@ public class FeedbackController : ControllerBase
         if (id != command.FeedbackItemId)
             return BadRequest("Route id does not match command feedback item id.");
 
-        var result = await _sender.Send(command);
+        var result = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = result });
     }
 
@@ -78,14 +79,14 @@ public class FeedbackController : ControllerBase
         if (id != command.FeedbackItemId)
             return BadRequest("Route id does not match command feedback item id.");
 
-        var result = await _sender.Send(command);
+        var result = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = result });
     }
 
     [HttpPost("{id:guid}/resolve")]
     public async Task<IActionResult> Resolve(Guid id)
     {
-        var result = await _sender.Send(new ResolveFeedbackCommand(id));
+        var result = await _sender.Send(new ResolveFeedbackCommand(id), HttpContext.RequestAborted);
         return Ok(new { id = result });
     }
 
@@ -95,14 +96,14 @@ public class FeedbackController : ControllerBase
         if (id != command.FeedbackItemId)
             return BadRequest("Route id does not match command feedback item id.");
 
-        var result = await _sender.Send(command);
+        var result = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = result });
     }
 
     [HttpGet("dashboard")]
     public async Task<IActionResult> GetDashboard()
     {
-        var result = await _sender.Send(new GetFeedbackDashboardQuery());
+        var result = await _sender.Send(new GetFeedbackDashboardQuery(), HttpContext.RequestAborted);
         return Ok(result);
     }
 }

@@ -35,18 +35,18 @@ public class ReportsController : ControllerBase
         [FromQuery] ReportStatus? status,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListReportsQuery(projectId, reportType, status, page, pageSize)));
+        => Ok(await _sender.Send(new ListReportsQuery(projectId, reportType, status, page, pageSize), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("reporting.reports.read")]
     public async Task<IActionResult> Get(Guid id)
-        => Ok(await _sender.Send(new GetReportQuery(id)));
+        => Ok(await _sender.Send(new GetReportQuery(id), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("reporting.reports.create")]
     public async Task<IActionResult> Create(CreateReportCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -55,7 +55,7 @@ public class ReportsController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateReportCommand command)
     {
         if (id != command.ReportId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -63,7 +63,7 @@ public class ReportsController : ControllerBase
     [RequirePermission("reporting.reports.submit")]
     public async Task<IActionResult> Submit(Guid id)
     {
-        await _sender.Send(new SubmitReportCommand(id));
+        await _sender.Send(new SubmitReportCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -72,7 +72,7 @@ public class ReportsController : ControllerBase
     public async Task<IActionResult> Approve(Guid id, ApproveReportCommand command)
     {
         if (id != command.ReportId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -81,7 +81,7 @@ public class ReportsController : ControllerBase
     public async Task<IActionResult> Reject(Guid id, RejectReportCommand command)
     {
         if (id != command.ReportId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -92,7 +92,7 @@ public class ReportsController : ControllerBase
     public async Task<IActionResult> AddSection(Guid id, CreateReportSectionCommand command)
     {
         if (id != command.ReportId) return BadRequest();
-        var sectionId = await _sender.Send(command);
+        var sectionId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/reports/{id}/sections/{sectionId}", new { id = sectionId });
     }
 
@@ -103,7 +103,7 @@ public class ReportsController : ControllerBase
     public async Task<IActionResult> AddDataEntry(Guid sectionId, AddReportDataEntryCommand command)
     {
         if (sectionId != command.ReportSectionId) return BadRequest();
-        var entryId = await _sender.Send(command);
+        var entryId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/reports/sections/{sectionId}/data/{entryId}", new { id = entryId });
     }
 
@@ -114,7 +114,7 @@ public class ReportsController : ControllerBase
     public async Task<IActionResult> AddComment(Guid id, AddReportCommentCommand command)
     {
         if (id != command.ReportId) return BadRequest();
-        var commentId = await _sender.Send(command);
+        var commentId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/reports/{id}/comments/{commentId}", new { id = commentId });
     }
 
@@ -123,7 +123,7 @@ public class ReportsController : ControllerBase
     [HttpGet("{id:guid}/approvals")]
     [RequirePermission("reporting.reports.read")]
     public async Task<IActionResult> GetApprovalHistory(Guid id)
-        => Ok(await _sender.Send(new GetApprovalHistoryQuery(id)));
+        => Ok(await _sender.Send(new GetApprovalHistoryQuery(id), HttpContext.RequestAborted));
 
     // ── Financial Summary ───────────────────────────────
 
@@ -132,5 +132,5 @@ public class ReportsController : ControllerBase
     public async Task<IActionResult> GetFinancialSummary(
         [FromQuery] Guid projectId,
         [FromQuery] int? fiscalYear)
-        => Ok(await _sender.Send(new GetFinancialSummaryQuery(projectId, fiscalYear)));
+        => Ok(await _sender.Send(new GetFinancialSummaryQuery(projectId, fiscalYear), HttpContext.RequestAborted));
 }

@@ -21,13 +21,13 @@ public class OutcomesController : ControllerBase
     [HttpGet]
     [RequirePermission("projects.outcomes.read")]
     public async Task<IActionResult> List(Guid projectId)
-        => Ok(await _sender.Send(new ListOutcomesQuery(projectId)));
+        => Ok(await _sender.Send(new ListOutcomesQuery(projectId), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("projects.outcomes.create")]
     public async Task<IActionResult> Create(Guid projectId, CreateOutcomeCommand command)
     {
-        var id = await _sender.Send(command with { ProjectId = projectId });
+        var id = await _sender.Send(command with { ProjectId = projectId }, HttpContext.RequestAborted);
         return Created($"api/v1/projects/{projectId}/outcomes/{id}", new { id });
     }
 
@@ -36,7 +36,7 @@ public class OutcomesController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateOutcomeCommand command)
     {
         if (id != command.OutcomeId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -44,7 +44,7 @@ public class OutcomesController : ControllerBase
     [RequirePermission("projects.outcomes.update")]
     public async Task<IActionResult> Delete(Guid projectId, Guid id)
     {
-        await _sender.Send(new DeleteOutcomeCommand(id));
+        await _sender.Send(new DeleteOutcomeCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

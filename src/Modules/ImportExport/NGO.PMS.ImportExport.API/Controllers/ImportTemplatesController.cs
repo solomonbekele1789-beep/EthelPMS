@@ -23,18 +23,18 @@ public class ImportTemplatesController : ControllerBase
     [HttpGet]
     [RequirePermission("importexport.templates.read")]
     public async Task<IActionResult> List([FromQuery] string? module)
-        => Ok(await _sender.Send(new GetImportTemplatesQuery(module)));
+        => Ok(await _sender.Send(new GetImportTemplatesQuery(module), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("importexport.templates.read")]
     public async Task<IActionResult> Get(Guid id)
-        => Ok(await _sender.Send(new GetImportTemplateByIdQuery(id)));
+        => Ok(await _sender.Send(new GetImportTemplateByIdQuery(id), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("importexport.templates.create")]
     public async Task<IActionResult> Create(CreateImportTemplateCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -43,7 +43,7 @@ public class ImportTemplatesController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateImportTemplateCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -51,7 +51,7 @@ public class ImportTemplatesController : ControllerBase
     [RequirePermission("importexport.templates.delete")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        await _sender.Send(new DeleteImportTemplateCommand(id));
+        await _sender.Send(new DeleteImportTemplateCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

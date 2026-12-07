@@ -20,7 +20,7 @@ public class DonorCommunicationsController : ControllerBase
     [RequirePermission("donors.communications.create")]
     public async Task<IActionResult> Record(RecordCommunicationCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/donor-communications/{id}", new { id });
     }
 }

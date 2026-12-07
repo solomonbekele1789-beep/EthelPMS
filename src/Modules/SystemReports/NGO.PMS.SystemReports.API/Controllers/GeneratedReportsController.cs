@@ -22,7 +22,7 @@ public class GeneratedReportsController : ControllerBase
     [RequirePermission("reports.generated.create")]
     public async Task<IActionResult> Generate(GenerateReportCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(GetById), new { id }, new { id });
     }
 
@@ -32,19 +32,19 @@ public class GeneratedReportsController : ControllerBase
         [FromQuery] Guid? reportTemplateId,
         [FromQuery] DateTimeOffset? dateFrom,
         [FromQuery] DateTimeOffset? dateTo)
-        => Ok(await _sender.Send(new GetGeneratedReportsQuery(reportTemplateId, dateFrom, dateTo)));
+        => Ok(await _sender.Send(new GetGeneratedReportsQuery(reportTemplateId, dateFrom, dateTo), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("reports.generated.read")]
     public async Task<IActionResult> GetById(Guid id)
-        => Ok(await _sender.Send(new GetGeneratedReportByIdQuery(id)));
+        => Ok(await _sender.Send(new GetGeneratedReportByIdQuery(id), HttpContext.RequestAborted));
 
     [HttpPost("{id:guid}/share")]
     [RequirePermission("reports.generated.create")]
     public async Task<IActionResult> Share(Guid id, ShareReportCommand command)
     {
         if (id != command.GeneratedReportId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

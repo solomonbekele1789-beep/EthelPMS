@@ -22,7 +22,7 @@ public class ApprovalConfigsController : ControllerBase
     [RequirePermission("settings.approvals.create")]
     public async Task<IActionResult> Create([FromBody] CreateApprovalConfigCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(List), null, new { id });
     }
 
@@ -30,7 +30,7 @@ public class ApprovalConfigsController : ControllerBase
     [RequirePermission("settings.approvals.read")]
     public async Task<IActionResult> List([FromQuery] string? module = null)
     {
-        var result = await _sender.Send(new GetApprovalConfigsQuery(module));
+        var result = await _sender.Send(new GetApprovalConfigsQuery(module), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -41,7 +41,7 @@ public class ApprovalConfigsController : ControllerBase
         if (id != command.Id)
             return BadRequest("Route id does not match command Id.");
 
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

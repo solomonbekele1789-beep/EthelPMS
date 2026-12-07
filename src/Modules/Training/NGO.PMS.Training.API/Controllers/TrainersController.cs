@@ -21,13 +21,13 @@ public class TrainersController : ControllerBase
     public async Task<IActionResult> List(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListTrainersQuery(page, pageSize)));
+        => Ok(await _sender.Send(new ListTrainersQuery(page, pageSize), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("training.trainers.create")]
     public async Task<IActionResult> Create(CreateTrainerCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/trainers/{id}", new { id });
     }
 }

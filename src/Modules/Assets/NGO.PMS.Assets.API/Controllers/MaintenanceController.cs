@@ -22,13 +22,13 @@ public class MaintenanceController : ControllerBase
     public async Task<IActionResult> List(
         [FromQuery] Guid? assetId,
         [FromQuery] bool? isCompleted)
-        => Ok(await _sender.Send(new ListMaintenanceScheduleQuery(assetId, isCompleted)));
+        => Ok(await _sender.Send(new ListMaintenanceScheduleQuery(assetId, isCompleted), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("assets.maintenance.create")]
     public async Task<IActionResult> Schedule(ScheduleMaintenanceCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/asset-maintenance/{id}", new { id });
     }
 
@@ -37,7 +37,7 @@ public class MaintenanceController : ControllerBase
     public async Task<IActionResult> Complete(Guid id, CompleteMaintenanceCommand command)
     {
         if (id != command.MaintenanceId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

@@ -34,18 +34,18 @@ public class ParticipantsController : ControllerBase
         [FromQuery] string? search,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListParticipantsQuery(projectId, status, search, page, pageSize)));
+        => Ok(await _sender.Send(new ListParticipantsQuery(projectId, status, search, page, pageSize), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("participants.profiles.read")]
     public async Task<IActionResult> Get(Guid id)
-        => Ok(await _sender.Send(new GetParticipantQuery(id)));
+        => Ok(await _sender.Send(new GetParticipantQuery(id), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("participants.profiles.create")]
     public async Task<IActionResult> Register(RegisterParticipantCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -54,7 +54,7 @@ public class ParticipantsController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateParticipantCommand command)
     {
         if (id != command.ParticipantId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -63,7 +63,7 @@ public class ParticipantsController : ControllerBase
     public async Task<IActionResult> UpdateAddress(Guid id, UpdateParticipantAddressCommand command)
     {
         if (id != command.ParticipantId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -74,7 +74,7 @@ public class ParticipantsController : ControllerBase
     public async Task<IActionResult> Enroll(Guid id, EnrollParticipantCommand command)
     {
         if (id != command.ParticipantId) return BadRequest();
-        var enrollmentId = await _sender.Send(command);
+        var enrollmentId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/participants/{id}/enrollments/{enrollmentId}", new { id = enrollmentId });
     }
 
@@ -83,7 +83,7 @@ public class ParticipantsController : ControllerBase
     public async Task<IActionResult> ExitEnrollment(Guid enrollmentId, ExitEnrollmentCommand command)
     {
         if (enrollmentId != command.EnrollmentId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -94,14 +94,14 @@ public class ParticipantsController : ControllerBase
     public async Task<IActionResult> AddHouseholdMember(Guid id, AddHouseholdMemberCommand command)
     {
         if (id != command.ParticipantId) return BadRequest();
-        var memberId = await _sender.Send(command);
+        var memberId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/participants/{id}/household/{memberId}", new { id = memberId });
     }
 
     [HttpGet("household/{householdCode}")]
     [RequirePermission("participants.profiles.read")]
     public async Task<IActionResult> ListHouseholdMembers(string householdCode)
-        => Ok(await _sender.Send(new ListHouseholdMembersQuery(householdCode)));
+        => Ok(await _sender.Send(new ListHouseholdMembersQuery(householdCode), HttpContext.RequestAborted));
 
     // ── Services ────────────────────────────────────────
 
@@ -110,12 +110,12 @@ public class ParticipantsController : ControllerBase
     public async Task<IActionResult> RecordService(Guid id, RecordServiceCommand command)
     {
         if (id != command.ParticipantId) return BadRequest();
-        var serviceId = await _sender.Send(command);
+        var serviceId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/participants/{id}/services/{serviceId}", new { id = serviceId });
     }
 
     [HttpGet("{id:guid}/services")]
     [RequirePermission("participants.profiles.read")]
     public async Task<IActionResult> ListServices(Guid id, [FromQuery] Guid? projectId)
-        => Ok(await _sender.Send(new ListParticipantServicesQuery(id, projectId)));
+        => Ok(await _sender.Send(new ListParticipantServicesQuery(id, projectId), HttpContext.RequestAborted));
 }

@@ -21,7 +21,7 @@ public class ActivitiesController : ControllerBase
     [RequirePermission("projects.activities.create")]
     public async Task<IActionResult> Create(Guid outputId, CreateActivityCommand command)
     {
-        var id = await _sender.Send(command with { OutputId = outputId });
+        var id = await _sender.Send(command with { OutputId = outputId }, HttpContext.RequestAborted);
         return Created($"api/v1/outputs/{outputId}/activities/{id}", new { id });
     }
 
@@ -30,7 +30,7 @@ public class ActivitiesController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateActivityCommand command)
     {
         if (id != command.ActivityId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -38,7 +38,7 @@ public class ActivitiesController : ControllerBase
     [RequirePermission("projects.activities.update")]
     public async Task<IActionResult> Delete(Guid outputId, Guid id)
     {
-        await _sender.Send(new DeleteActivityCommand(id));
+        await _sender.Send(new DeleteActivityCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

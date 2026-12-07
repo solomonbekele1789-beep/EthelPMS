@@ -29,7 +29,7 @@ public class AccountingExportsController : ControllerBase
         [FromQuery] DateOnly fromDate,
         [FromQuery] DateOnly toDate)
     {
-        var csvBytes = await _sender.Send(new ExportJournalEntriesToQuickBooksCsvQuery(fromDate, toDate));
+        var csvBytes = await _sender.Send(new ExportJournalEntriesToQuickBooksCsvQuery(fromDate, toDate), HttpContext.RequestAborted);
         var filename = $"quickbooks_journal_{fromDate:yyyy-MM-dd}_{toDate:yyyy-MM-dd}.iif";
         return File(csvBytes, "text/plain; charset=utf-8", filename);
     }
@@ -43,7 +43,7 @@ public class AccountingExportsController : ControllerBase
         [FromQuery] DateOnly fromDate,
         [FromQuery] DateOnly toDate)
     {
-        var csvBytes = await _sender.Send(new ExportJournalEntriesToPeachtreeCsvQuery(fromDate, toDate));
+        var csvBytes = await _sender.Send(new ExportJournalEntriesToPeachtreeCsvQuery(fromDate, toDate), HttpContext.RequestAborted);
         var filename = $"peachtree_journal_{fromDate:yyyy-MM-dd}_{toDate:yyyy-MM-dd}.csv";
         return File(csvBytes, "text/csv; charset=utf-8", filename);
     }

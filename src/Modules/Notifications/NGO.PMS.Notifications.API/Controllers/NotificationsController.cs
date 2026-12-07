@@ -28,7 +28,7 @@ public class NotificationsController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
     {
-        var result = await _sender.Send(new ListNotificationsQuery(status, eventType, page, pageSize));
+        var result = await _sender.Send(new ListNotificationsQuery(status, eventType, page, pageSize), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -36,7 +36,7 @@ public class NotificationsController : ControllerBase
     [RequirePermission("notifications.notifications.update")]
     public async Task<IActionResult> MarkRead(Guid id)
     {
-        var notificationId = await _sender.Send(new MarkNotificationReadCommand(id));
+        var notificationId = await _sender.Send(new MarkNotificationReadCommand(id), HttpContext.RequestAborted);
         return Ok(new { id = notificationId });
     }
 
@@ -44,7 +44,7 @@ public class NotificationsController : ControllerBase
     [RequirePermission("notifications.notifications.update")]
     public async Task<IActionResult> MarkAllRead()
     {
-        var count = await _sender.Send(new MarkAllNotificationsReadCommand());
+        var count = await _sender.Send(new MarkAllNotificationsReadCommand(), HttpContext.RequestAborted);
         return Ok(new { markedRead = count });
     }
 
@@ -52,7 +52,7 @@ public class NotificationsController : ControllerBase
     [RequirePermission("notifications.notifications.read")]
     public async Task<IActionResult> GetUnreadCount()
     {
-        var result = await _sender.Send(new GetUnreadCountQuery());
+        var result = await _sender.Send(new GetUnreadCountQuery(), HttpContext.RequestAborted);
         return Ok(result);
     }
 }

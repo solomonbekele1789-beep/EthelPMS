@@ -32,23 +32,23 @@ public class PlansController : ControllerBase
         [FromQuery] Guid? parentId = null,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListPlanEntriesQuery(projectId, level, parentId, page, pageSize)));
+        => Ok(await _sender.Send(new ListPlanEntriesQuery(projectId, level, parentId, page, pageSize), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("planning.annual.read")]
     public async Task<IActionResult> Get(Guid id)
-        => Ok(await _sender.Send(new GetPlanEntryQuery(id)));
+        => Ok(await _sender.Send(new GetPlanEntryQuery(id), HttpContext.RequestAborted));
 
     [HttpGet("hierarchy")]
     [RequirePermission("planning.annual.read")]
     public async Task<IActionResult> GetHierarchy([FromQuery] Guid projectId, [FromQuery] int? fiscalYear = null)
-        => Ok(await _sender.Send(new GetPlanHierarchyQuery(projectId, fiscalYear)));
+        => Ok(await _sender.Send(new GetPlanHierarchyQuery(projectId, fiscalYear), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("planning.annual.create")]
     public async Task<IActionResult> Create(CreatePlanEntryCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -57,7 +57,7 @@ public class PlansController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdatePlanEntryCommand command)
     {
         if (id != command.PlanEntryId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -65,7 +65,7 @@ public class PlansController : ControllerBase
     [RequirePermission("planning.annual.update")]
     public async Task<IActionResult> Submit(Guid id)
     {
-        await _sender.Send(new SubmitPlanCommand(id));
+        await _sender.Send(new SubmitPlanCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -73,7 +73,7 @@ public class PlansController : ControllerBase
     [RequirePermission("planning.annual.approve")]
     public async Task<IActionResult> Approve(Guid id)
     {
-        await _sender.Send(new ApprovePlanCommand(id));
+        await _sender.Send(new ApprovePlanCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -82,7 +82,7 @@ public class PlansController : ControllerBase
     public async Task<IActionResult> Reject(Guid id, RejectPlanCommand command)
     {
         if (id != command.PlanEntryId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -91,7 +91,7 @@ public class PlansController : ControllerBase
     public async Task<IActionResult> AddActivity(Guid id, CreatePlanActivityCommand command)
     {
         if (id != command.PlanEntryId) return BadRequest();
-        var activityId = await _sender.Send(command);
+        var activityId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/plans/{id}/activities/{activityId}", new { id = activityId });
     }
 }

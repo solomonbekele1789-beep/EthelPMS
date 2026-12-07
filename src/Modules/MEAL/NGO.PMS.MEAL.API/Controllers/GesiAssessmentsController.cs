@@ -19,13 +19,13 @@ public class GesiAssessmentsController : ControllerBase
     [HttpGet]
     [RequirePermission("meal.plans.read")]
     public async Task<IActionResult> List([FromQuery] Guid projectId)
-        => Ok(await _sender.Send(new ListGesiAssessmentsQuery(projectId)));
+        => Ok(await _sender.Send(new ListGesiAssessmentsQuery(projectId), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("meal.plans.create")]
     public async Task<IActionResult> Create(CreateGesiAssessmentCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/gesi-assessments/{id}", new { id });
     }
 }

@@ -22,7 +22,7 @@ public class SavedFiltersController : ControllerBase
     [RequirePermission("dashboards.filters.create")]
     public async Task<IActionResult> Create(CreateSavedFilterCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id });
     }
 
@@ -30,7 +30,7 @@ public class SavedFiltersController : ControllerBase
     [RequirePermission("dashboards.filters.read")]
     public async Task<IActionResult> List([FromQuery] string? module)
     {
-        var result = await _sender.Send(new GetSavedFiltersQuery(module));
+        var result = await _sender.Send(new GetSavedFiltersQuery(module), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -38,7 +38,7 @@ public class SavedFiltersController : ControllerBase
     [RequirePermission("dashboards.filters.delete")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        await _sender.Send(new DeleteSavedFilterCommand(id));
+        await _sender.Send(new DeleteSavedFilterCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

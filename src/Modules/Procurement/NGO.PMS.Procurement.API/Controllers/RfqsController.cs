@@ -21,7 +21,7 @@ public class RfqsController : ControllerBase
     [RequirePermission("procurement.rfqs.create")]
     public async Task<IActionResult> Create(CreateRfqCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/rfqs/{id}", new { id });
     }
 
@@ -30,7 +30,7 @@ public class RfqsController : ControllerBase
     public async Task<IActionResult> SubmitResponse(Guid id, SubmitRfqResponseCommand command)
     {
         if (id != command.RfqId) return BadRequest();
-        var responseId = await _sender.Send(command);
+        var responseId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/rfqs/{id}/responses/{responseId}", new { id = responseId });
     }
 
@@ -39,7 +39,7 @@ public class RfqsController : ControllerBase
     public async Task<IActionResult> EvaluateBid(Guid rfqId, EvaluateBidCommand command)
     {
         if (rfqId != command.RfqId) return BadRequest();
-        var evaluationId = await _sender.Send(command);
+        var evaluationId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/rfqs/{rfqId}/evaluations/{evaluationId}", new { id = evaluationId });
     }
 }

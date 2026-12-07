@@ -31,18 +31,18 @@ public class MealPlansController : ControllerBase
         [FromQuery] Guid? projectId,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListMealPlansQuery(projectId, page, pageSize)));
+        => Ok(await _sender.Send(new ListMealPlansQuery(projectId, page, pageSize), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("meal.plans.read")]
     public async Task<IActionResult> Get(Guid id)
-        => Ok(await _sender.Send(new GetMealPlanQuery(id)));
+        => Ok(await _sender.Send(new GetMealPlanQuery(id), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("meal.plans.create")]
     public async Task<IActionResult> Create(CreateMealPlanCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -51,7 +51,7 @@ public class MealPlansController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateMealPlanCommand command)
     {
         if (id != command.MealPlanId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -59,7 +59,7 @@ public class MealPlansController : ControllerBase
     [RequirePermission("meal.plans.update")]
     public async Task<IActionResult> UpdateSection(Guid id, int sectionNumber, [FromBody] UpdateMealPlanSectionBody body)
     {
-        await _sender.Send(new UpdateMealPlanSectionCommand(id, sectionNumber, body.Content));
+        await _sender.Send(new UpdateMealPlanSectionCommand(id, sectionNumber, body.Content), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -67,7 +67,7 @@ public class MealPlansController : ControllerBase
     [RequirePermission("meal.plans.update")]
     public async Task<IActionResult> Submit(Guid id)
     {
-        await _sender.Send(new SubmitMealPlanCommand(id));
+        await _sender.Send(new SubmitMealPlanCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -75,7 +75,7 @@ public class MealPlansController : ControllerBase
     [RequirePermission("meal.plans.update")]
     public async Task<IActionResult> Approve(Guid id)
     {
-        await _sender.Send(new ApproveMealPlanCommand(id));
+        await _sender.Send(new ApproveMealPlanCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -84,7 +84,7 @@ public class MealPlansController : ControllerBase
     public async Task<IActionResult> Reject(Guid id, RejectMealPlanCommand command)
     {
         if (id != command.MealPlanId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -95,7 +95,7 @@ public class MealPlansController : ControllerBase
     public async Task<IActionResult> AddIndicator(Guid id, AddMealIndicatorCommand command)
     {
         if (id != command.MealPlanId) return BadRequest();
-        var indicatorId = await _sender.Send(command);
+        var indicatorId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/meal-plans/{id}/indicators/{indicatorId}", new { id = indicatorId });
     }
 
@@ -106,14 +106,14 @@ public class MealPlansController : ControllerBase
     public async Task<IActionResult> RecordMeasurement(Guid indicatorId, RecordMeasurementCommand command)
     {
         if (indicatorId != command.MealIndicatorId) return BadRequest();
-        var measurementId = await _sender.Send(command);
+        var measurementId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/meal-plans/indicators/{indicatorId}/measurements/{measurementId}", new { id = measurementId });
     }
 
     [HttpGet("indicators/{indicatorId:guid}/measurements")]
     [RequirePermission("meal.plans.read")]
     public async Task<IActionResult> ListMeasurements(Guid indicatorId)
-        => Ok(await _sender.Send(new ListMeasurementsQuery(indicatorId)));
+        => Ok(await _sender.Send(new ListMeasurementsQuery(indicatorId), HttpContext.RequestAborted));
 }
 
 public record UpdateMealPlanSectionBody(string? Content);

@@ -23,7 +23,7 @@ public class SystemSettingsController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] string? category = null)
     {
-        var result = await _sender.Send(new GetSystemSettingsQuery(category));
+        var result = await _sender.Send(new GetSystemSettingsQuery(category), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -33,7 +33,7 @@ public class SystemSettingsController : ControllerBase
         if (key != command.SettingKey)
             return BadRequest("Route key does not match command SettingKey.");
 
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

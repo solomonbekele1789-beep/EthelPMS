@@ -19,13 +19,13 @@ public class BankReconciliationsController : ControllerBase
     [HttpGet]
     [RequirePermission("cashbank.reconciliations.read")]
     public async Task<IActionResult> List([FromQuery] Guid? bankAccountId = null)
-        => Ok(await _sender.Send(new ListBankReconciliationsQuery(bankAccountId)));
+        => Ok(await _sender.Send(new ListBankReconciliationsQuery(bankAccountId), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("cashbank.reconciliations.create")]
     public async Task<IActionResult> Start(StartBankReconciliationCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/cash-bank/reconciliations/{id}", new { id });
     }
 
@@ -34,7 +34,7 @@ public class BankReconciliationsController : ControllerBase
     public async Task<IActionResult> Complete(Guid id, CompleteBankReconciliationCommand command)
     {
         if (id != command.ReconciliationId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

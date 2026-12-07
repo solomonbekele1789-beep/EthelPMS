@@ -26,13 +26,13 @@ public class JournalEntriesController : ControllerBase
         [FromQuery] JournalEntryStatus? status = null,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListJournalEntriesQuery(projectId, fundCodeId, status, page, pageSize)));
+        => Ok(await _sender.Send(new ListJournalEntriesQuery(projectId, fundCodeId, status, page, pageSize), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("fundacct.journals.create")]
     public async Task<IActionResult> Create(CreateJournalEntryCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/journal-entries/{id}", new { id });
     }
 
@@ -40,7 +40,7 @@ public class JournalEntriesController : ControllerBase
     [RequirePermission("fundacct.journals.post")]
     public async Task<IActionResult> Post(Guid id)
     {
-        await _sender.Send(new PostJournalEntryCommand(id));
+        await _sender.Send(new PostJournalEntryCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

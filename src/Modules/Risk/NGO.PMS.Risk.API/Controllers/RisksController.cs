@@ -34,7 +34,7 @@ public class RisksController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
     {
-        var result = await _sender.Send(new ListRisksQuery(projectId, status, categoryId, page, pageSize));
+        var result = await _sender.Send(new ListRisksQuery(projectId, status, categoryId, page, pageSize), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -42,7 +42,7 @@ public class RisksController : ControllerBase
     [RequirePermission("risk.risks.read")]
     public async Task<IActionResult> Get(Guid id)
     {
-        var result = await _sender.Send(new GetRiskQuery(id));
+        var result = await _sender.Send(new GetRiskQuery(id), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -50,7 +50,7 @@ public class RisksController : ControllerBase
     [RequirePermission("risk.risks.create")]
     public async Task<IActionResult> Create(CreateRiskCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -59,7 +59,7 @@ public class RisksController : ControllerBase
     public async Task<IActionResult> Reassess(Guid id, ReassessRiskCommand command)
     {
         if (id != command.RiskId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -67,7 +67,7 @@ public class RisksController : ControllerBase
     [RequirePermission("risk.risks.update")]
     public async Task<IActionResult> Resolve(Guid id)
     {
-        await _sender.Send(new ResolveRiskCommand(id));
+        await _sender.Send(new ResolveRiskCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -75,7 +75,7 @@ public class RisksController : ControllerBase
     [RequirePermission("risk.risks.read")]
     public async Task<IActionResult> GetMatrix([FromQuery] Guid projectId)
     {
-        var result = await _sender.Send(new GetRiskMatrixQuery(projectId));
+        var result = await _sender.Send(new GetRiskMatrixQuery(projectId), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -84,7 +84,7 @@ public class RisksController : ControllerBase
     public async Task<IActionResult> CreateMitigation(Guid id, CreateMitigationCommand command)
     {
         if (id != command.RiskId) return BadRequest();
-        var mitigationId = await _sender.Send(command);
+        var mitigationId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/risks/{id}/mitigations/{mitigationId}", new { id = mitigationId });
     }
 
@@ -92,7 +92,7 @@ public class RisksController : ControllerBase
     [RequirePermission("risk.mitigations.update")]
     public async Task<IActionResult> CompleteMitigation(Guid riskId, Guid mitigationId)
     {
-        await _sender.Send(new CompleteMitigationCommand(mitigationId));
+        await _sender.Send(new CompleteMitigationCommand(mitigationId), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -101,7 +101,7 @@ public class RisksController : ControllerBase
     public async Task<IActionResult> RecordAssessment(Guid id, RecordRiskAssessmentCommand command)
     {
         if (id != command.RiskId) return BadRequest();
-        var assessmentId = await _sender.Send(command);
+        var assessmentId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/risks/{id}/assessments/{assessmentId}", new { id = assessmentId });
     }
 }

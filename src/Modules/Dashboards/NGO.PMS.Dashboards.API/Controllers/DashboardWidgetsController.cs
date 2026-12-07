@@ -26,7 +26,7 @@ public class DashboardWidgetsController : ControllerBase
         if (dashboardId != command.DashboardConfigId)
             return BadRequest("Route dashboardId does not match command DashboardConfigId.");
 
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id });
     }
 
@@ -34,7 +34,7 @@ public class DashboardWidgetsController : ControllerBase
     [RequirePermission("dashboards.widgets.read")]
     public async Task<IActionResult> List(Guid dashboardId)
     {
-        var result = await _sender.Send(new GetDashboardWidgetsQuery(dashboardId));
+        var result = await _sender.Send(new GetDashboardWidgetsQuery(dashboardId), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -45,7 +45,7 @@ public class DashboardWidgetsController : ControllerBase
         if (widgetId != command.Id)
             return BadRequest("Route widgetId does not match command Id.");
 
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -53,7 +53,7 @@ public class DashboardWidgetsController : ControllerBase
     [RequirePermission("dashboards.widgets.delete")]
     public async Task<IActionResult> Remove(Guid dashboardId, Guid widgetId)
     {
-        await _sender.Send(new RemoveWidgetCommand(widgetId));
+        await _sender.Send(new RemoveWidgetCommand(widgetId), HttpContext.RequestAborted);
         return NoContent();
     }
 }

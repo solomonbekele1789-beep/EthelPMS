@@ -27,14 +27,14 @@ public class PurchaseRequestsController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
     {
-        return Ok(await _sender.Send(new ListPurchaseRequestsQuery(projectId, status, page, pageSize)));
+        return Ok(await _sender.Send(new ListPurchaseRequestsQuery(projectId, status, page, pageSize), HttpContext.RequestAborted));
     }
 
     [HttpPost]
     [RequirePermission("procurement.requests.create")]
     public async Task<IActionResult> Create(CreatePurchaseRequestCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/purchase-requests/{id}", new { id });
     }
 
@@ -43,7 +43,7 @@ public class PurchaseRequestsController : ControllerBase
     public async Task<IActionResult> AddItem(Guid id, AddPurchaseRequestItemCommand command)
     {
         if (id != command.RequestId) return BadRequest();
-        var itemId = await _sender.Send(command);
+        var itemId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/purchase-requests/{id}/items/{itemId}", new { id = itemId });
     }
 
@@ -51,7 +51,7 @@ public class PurchaseRequestsController : ControllerBase
     [RequirePermission("procurement.requests.update")]
     public async Task<IActionResult> Submit(Guid id)
     {
-        await _sender.Send(new SubmitPurchaseRequestCommand(id));
+        await _sender.Send(new SubmitPurchaseRequestCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -59,7 +59,7 @@ public class PurchaseRequestsController : ControllerBase
     [RequirePermission("procurement.requests.approve")]
     public async Task<IActionResult> Approve(Guid id)
     {
-        await _sender.Send(new ApprovePurchaseRequestCommand(id));
+        await _sender.Send(new ApprovePurchaseRequestCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

@@ -18,5 +18,5 @@ public class LogframeController : ControllerBase
     [HttpGet]
     [RequirePermission("projects.projects.read")]
     public async Task<IActionResult> Get(Guid projectId)
-        => Ok(await _sender.Send(new GetLogframeQuery(projectId)));
+        => Ok(await _sender.Send(new GetLogframeQuery(projectId), HttpContext.RequestAborted));
 }

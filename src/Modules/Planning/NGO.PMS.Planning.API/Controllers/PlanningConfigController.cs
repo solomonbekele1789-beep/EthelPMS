@@ -19,13 +19,13 @@ public class PlanningConfigController : ControllerBase
     [HttpGet]
     [RequirePermission("planning.annual.read")]
     public async Task<IActionResult> Get()
-        => Ok(await _sender.Send(new GetPlanningConfigQuery()));
+        => Ok(await _sender.Send(new GetPlanningConfigQuery(), HttpContext.RequestAborted));
 
     [HttpPut]
     [RequirePermission("planning.annual.update")]
     public async Task<IActionResult> Update(UpdatePlanningConfigCommand command)
     {
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

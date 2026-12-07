@@ -19,7 +19,7 @@ public class TrainingMaterialsController : ControllerBase
     [RequirePermission("training.materials.create")]
     public async Task<IActionResult> Add(AddTrainingMaterialCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/training-materials/{id}", new { id });
     }
 }

@@ -21,12 +21,12 @@ public class ExportJobsController : ControllerBase
     [RequirePermission("importexport.export.create")]
     public async Task<IActionResult> Start(StartExportCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/export-jobs/{id}", new { id });
     }
 
     [HttpGet]
     [RequirePermission("importexport.export.read")]
     public async Task<IActionResult> List([FromQuery] string? module)
-        => Ok(await _sender.Send(new GetExportJobsQuery(module)));
+        => Ok(await _sender.Send(new GetExportJobsQuery(module), HttpContext.RequestAborted));
 }

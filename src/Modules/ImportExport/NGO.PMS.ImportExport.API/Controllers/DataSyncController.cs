@@ -24,21 +24,21 @@ public class DataSyncController : ControllerBase
     [RequirePermission("importexport.sync.create")]
     public async Task<IActionResult> Create(CreateDataSyncConfigCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/data-sync/{id}", new { id });
     }
 
     [HttpGet]
     [RequirePermission("importexport.sync.read")]
     public async Task<IActionResult> List()
-        => Ok(await _sender.Send(new GetDataSyncConfigsQuery()));
+        => Ok(await _sender.Send(new GetDataSyncConfigsQuery(), HttpContext.RequestAborted));
 
     [HttpPut("{id:guid}")]
     [RequirePermission("importexport.sync.update")]
     public async Task<IActionResult> Update(Guid id, UpdateDataSyncConfigCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -46,7 +46,7 @@ public class DataSyncController : ControllerBase
     [RequirePermission("importexport.sync.delete")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        await _sender.Send(new DeleteDataSyncConfigCommand(id));
+        await _sender.Send(new DeleteDataSyncConfigCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -54,7 +54,7 @@ public class DataSyncController : ControllerBase
     [RequirePermission("importexport.sync.update")]
     public async Task<IActionResult> Trigger(Guid id)
     {
-        await _sender.Send(new TriggerDataSyncCommand(id));
+        await _sender.Send(new TriggerDataSyncCommand(id), HttpContext.RequestAborted);
         return Accepted();
     }
 }

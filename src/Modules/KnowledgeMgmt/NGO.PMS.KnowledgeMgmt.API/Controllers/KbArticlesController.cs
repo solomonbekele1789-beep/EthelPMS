@@ -31,7 +31,7 @@ public class KbArticlesController : ControllerBase
     [RequirePermission("knowledge.articles.create")]
     public async Task<IActionResult> Create(CreateArticleCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -43,19 +43,19 @@ public class KbArticlesController : ControllerBase
         [FromQuery] ArticleStatus? status,
         [FromQuery] string? searchTerm,
         [FromQuery] string? tags)
-        => Ok(await _sender.Send(new GetArticlesQuery(categoryId, articleType, status, searchTerm, tags)));
+        => Ok(await _sender.Send(new GetArticlesQuery(categoryId, articleType, status, searchTerm, tags), HttpContext.RequestAborted));
 
     [HttpGet("search")]
     [RequirePermission("knowledge.articles.read")]
     public async Task<IActionResult> Search([FromQuery] string term)
-        => Ok(await _sender.Send(new SearchArticlesQuery(term)));
+        => Ok(await _sender.Send(new SearchArticlesQuery(term), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("knowledge.articles.read")]
     public async Task<IActionResult> Get(Guid id)
     {
-        await _sender.Send(new IncrementViewCountCommand(id));
-        return Ok(await _sender.Send(new GetArticleByIdQuery(id)));
+        await _sender.Send(new IncrementViewCountCommand(id), HttpContext.RequestAborted);
+        return Ok(await _sender.Send(new GetArticleByIdQuery(id), HttpContext.RequestAborted));
     }
 
     [HttpPut("{id:guid}")]
@@ -63,7 +63,7 @@ public class KbArticlesController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateArticleCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -71,7 +71,7 @@ public class KbArticlesController : ControllerBase
     [RequirePermission("knowledge.articles.update")]
     public async Task<IActionResult> Publish(Guid id)
     {
-        await _sender.Send(new PublishArticleCommand(id));
+        await _sender.Send(new PublishArticleCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -79,7 +79,7 @@ public class KbArticlesController : ControllerBase
     [RequirePermission("knowledge.articles.update")]
     public async Task<IActionResult> Archive(Guid id)
     {
-        await _sender.Send(new ArchiveArticleCommand(id));
+        await _sender.Send(new ArchiveArticleCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -87,7 +87,7 @@ public class KbArticlesController : ControllerBase
     [RequirePermission("knowledge.articles.delete")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        await _sender.Send(new DeleteArticleCommand(id));
+        await _sender.Send(new DeleteArticleCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -96,12 +96,12 @@ public class KbArticlesController : ControllerBase
     public async Task<IActionResult> AddComment(Guid id, AddArticleCommentCommand command)
     {
         if (id != command.ArticleId) return BadRequest();
-        var commentId = await _sender.Send(command);
+        var commentId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/kb/articles/{id}/comments/{commentId}", new { id = commentId });
     }
 
     [HttpGet("{id:guid}/comments")]
     [RequirePermission("knowledge.articles.read")]
     public async Task<IActionResult> GetComments(Guid id)
-        => Ok(await _sender.Send(new GetArticleCommentsQuery(id)));
+        => Ok(await _sender.Send(new GetArticleCommentsQuery(id), HttpContext.RequestAborted));
 }

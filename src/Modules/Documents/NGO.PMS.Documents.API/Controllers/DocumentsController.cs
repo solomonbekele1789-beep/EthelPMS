@@ -33,7 +33,7 @@ public class DocumentsController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
     {
-        var result = await _sender.Send(new ListDocumentsQuery(folderId, category, status, search, page, pageSize));
+        var result = await _sender.Send(new ListDocumentsQuery(folderId, category, status, search, page, pageSize), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -41,7 +41,7 @@ public class DocumentsController : ControllerBase
     [RequirePermission("documents.documents.read")]
     public async Task<IActionResult> Get(Guid id)
     {
-        var result = await _sender.Send(new GetDocumentQuery(id));
+        var result = await _sender.Send(new GetDocumentQuery(id), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -49,7 +49,7 @@ public class DocumentsController : ControllerBase
     [RequirePermission("documents.documents.create")]
     public async Task<IActionResult> Upload(UploadDocumentCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -58,7 +58,7 @@ public class DocumentsController : ControllerBase
     public async Task<IActionResult> UpdateMetadata(Guid id, UpdateDocumentMetadataCommand command)
     {
         if (id != command.DocumentId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -67,7 +67,7 @@ public class DocumentsController : ControllerBase
     public async Task<IActionResult> UploadNewVersion(Guid id, UploadNewVersionCommand command)
     {
         if (id != command.DocumentId) return BadRequest();
-        var versionId = await _sender.Send(command);
+        var versionId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = versionId });
     }
 
@@ -75,7 +75,7 @@ public class DocumentsController : ControllerBase
     [RequirePermission("documents.documents.read")]
     public async Task<IActionResult> ListVersions(Guid id)
     {
-        var result = await _sender.Send(new ListDocumentVersionsQuery(id));
+        var result = await _sender.Send(new ListDocumentVersionsQuery(id), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -84,7 +84,7 @@ public class DocumentsController : ControllerBase
     public async Task<IActionResult> AddComment(Guid id, AddDocumentCommentCommand command)
     {
         if (id != command.DocumentId) return BadRequest();
-        var commentId = await _sender.Send(command);
+        var commentId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = commentId });
     }
 }

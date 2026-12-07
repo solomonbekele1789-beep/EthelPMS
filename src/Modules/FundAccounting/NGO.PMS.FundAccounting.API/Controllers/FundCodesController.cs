@@ -25,13 +25,13 @@ public class FundCodesController : ControllerBase
     public async Task<IActionResult> List(
         [FromQuery] FundType? fundType = null,
         [FromQuery] bool? isActive = null)
-        => Ok(await _sender.Send(new ListFundCodesQuery(fundType, isActive)));
+        => Ok(await _sender.Send(new ListFundCodesQuery(fundType, isActive), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("fundacct.funds.create")]
     public async Task<IActionResult> Create(CreateFundCodeCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/fund-codes/{id}", new { id });
     }
 
@@ -40,7 +40,7 @@ public class FundCodesController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateFundCodeCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -49,7 +49,7 @@ public class FundCodesController : ControllerBase
     public async Task<IActionResult> CreateRestriction(Guid fundCodeId, CreateFundRestrictionCommand command)
     {
         if (fundCodeId != command.FundCodeId) return BadRequest();
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/fund-codes/{fundCodeId}/restrictions/{id}", new { id });
     }
 
@@ -58,7 +58,7 @@ public class FundCodesController : ControllerBase
     public async Task<IActionResult> ReleaseRestriction(Guid restrictionId, ReleaseFundRestrictionCommand command)
     {
         if (restrictionId != command.FundRestrictionId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

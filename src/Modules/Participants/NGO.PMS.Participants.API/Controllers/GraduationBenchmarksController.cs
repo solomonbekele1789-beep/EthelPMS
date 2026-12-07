@@ -22,13 +22,13 @@ public class GraduationBenchmarksController : ControllerBase
     public async Task<IActionResult> List(
         [FromQuery] Guid? projectId,
         [FromQuery] bool? activeOnly)
-        => Ok(await _sender.Send(new ListBenchmarksQuery(projectId, activeOnly)));
+        => Ok(await _sender.Send(new ListBenchmarksQuery(projectId, activeOnly), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("graduation.tracking.manage")]
     public async Task<IActionResult> Create(CreateBenchmarkCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/graduation-criteria/{id}", new { id });
     }
 
@@ -37,7 +37,7 @@ public class GraduationBenchmarksController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateBenchmarkCommand command)
     {
         if (id != command.BenchmarkId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

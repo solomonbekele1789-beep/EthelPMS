@@ -32,18 +32,18 @@ public class GrantsController : ControllerBase
         [FromQuery] Guid? projectId,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListGrantsQuery(donorId, status, projectId, page, pageSize)));
+        => Ok(await _sender.Send(new ListGrantsQuery(donorId, status, projectId, page, pageSize), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("donors.grants.read")]
     public async Task<IActionResult> Get(Guid id)
-        => Ok(await _sender.Send(new GetGrantQuery(id)));
+        => Ok(await _sender.Send(new GetGrantQuery(id), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("donors.grants.create")]
     public async Task<IActionResult> Create(CreateGrantCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -51,7 +51,7 @@ public class GrantsController : ControllerBase
     [RequirePermission("donors.grants.update")]
     public async Task<IActionResult> Activate(Guid id)
     {
-        await _sender.Send(new ActivateGrantCommand(id));
+        await _sender.Send(new ActivateGrantCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -60,7 +60,7 @@ public class GrantsController : ControllerBase
     public async Task<IActionResult> AddCondition(Guid grantId, AddGrantConditionCommand command)
     {
         if (grantId != command.GrantId) return BadRequest();
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/grants/{grantId}/conditions/{id}", new { id });
     }
 
@@ -69,7 +69,7 @@ public class GrantsController : ControllerBase
     public async Task<IActionResult> MarkConditionMet(Guid conditionId, MarkConditionMetCommand command)
     {
         if (conditionId != command.ConditionId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -78,12 +78,12 @@ public class GrantsController : ControllerBase
     public async Task<IActionResult> SubmitReport(Guid reportId, SubmitGrantReportCommand command)
     {
         if (reportId != command.ReportId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
     [HttpGet("compliance-dashboard")]
     [RequirePermission("donors.grants.read")]
     public async Task<IActionResult> GetComplianceDashboard()
-        => Ok(await _sender.Send(new GetComplianceDashboardQuery()));
+        => Ok(await _sender.Send(new GetComplianceDashboardQuery(), HttpContext.RequestAborted));
 }

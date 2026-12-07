@@ -27,21 +27,21 @@ public class PurchaseOrdersController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
     {
-        return Ok(await _sender.Send(new ListPurchaseOrdersQuery(supplierId, status, page, pageSize)));
+        return Ok(await _sender.Send(new ListPurchaseOrdersQuery(supplierId, status, page, pageSize), HttpContext.RequestAborted));
     }
 
     [HttpGet("{id:guid}")]
     [RequirePermission("procurement.orders.read")]
     public async Task<IActionResult> Get(Guid id)
     {
-        return Ok(await _sender.Send(new GetPurchaseOrderQuery(id)));
+        return Ok(await _sender.Send(new GetPurchaseOrderQuery(id), HttpContext.RequestAborted));
     }
 
     [HttpPost]
     [RequirePermission("procurement.orders.create")]
     public async Task<IActionResult> Create(CreatePurchaseOrderCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -49,7 +49,7 @@ public class PurchaseOrdersController : ControllerBase
     [RequirePermission("procurement.orders.issue")]
     public async Task<IActionResult> Issue(Guid id)
     {
-        await _sender.Send(new IssuePurchaseOrderCommand(id));
+        await _sender.Send(new IssuePurchaseOrderCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -58,7 +58,7 @@ public class PurchaseOrdersController : ControllerBase
     public async Task<IActionResult> Approve(Guid id, ApprovePurchaseOrderCommand command)
     {
         if (id != command.PurchaseOrderId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

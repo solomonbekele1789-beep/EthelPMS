@@ -22,13 +22,13 @@ public class StockItemsController : ControllerBase
     public async Task<IActionResult> List(
         [FromQuery] string? category,
         [FromQuery] string? search)
-        => Ok(await _sender.Send(new ListStockItemsQuery(category, search)));
+        => Ok(await _sender.Send(new ListStockItemsQuery(category, search), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("assets.stock.create")]
     public async Task<IActionResult> Create(CreateStockItemCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/stock-items/{id}", new { id });
     }
 
@@ -37,7 +37,7 @@ public class StockItemsController : ControllerBase
     public async Task<IActionResult> RecordMovement(Guid id, RecordStockMovementCommand command)
     {
         if (id != command.StockItemId) return BadRequest();
-        var movementId = await _sender.Send(command);
+        var movementId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/stock-items/{id}/movements/{movementId}", new { id = movementId });
     }
 }

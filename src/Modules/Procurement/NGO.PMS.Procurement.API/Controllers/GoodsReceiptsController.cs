@@ -20,7 +20,7 @@ public class GoodsReceiptsController : ControllerBase
     [RequirePermission("procurement.receipts.create")]
     public async Task<IActionResult> Create(CreateGoodsReceivedNoteCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/goods-receipts/{id}", new { id });
     }
 
@@ -28,7 +28,7 @@ public class GoodsReceiptsController : ControllerBase
     [RequirePermission("procurement.receipts.confirm")]
     public async Task<IActionResult> Confirm(Guid id)
     {
-        await _sender.Send(new ConfirmGoodsReceiptCommand(id));
+        await _sender.Send(new ConfirmGoodsReceiptCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

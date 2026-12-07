@@ -26,13 +26,13 @@ public class ChartOfAccountsController : ControllerBase
         [FromQuery] AccountType? accountType = null,
         [FromQuery] string? search = null,
         [FromQuery] bool? isActive = null)
-        => Ok(await _sender.Send(new ListChartOfAccountsQuery(accountType, search, isActive)));
+        => Ok(await _sender.Send(new ListChartOfAccountsQuery(accountType, search, isActive), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("fundacct.accounts.create")]
     public async Task<IActionResult> Create(CreateChartOfAccountCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/chart-of-accounts/{id}", new { id });
     }
 
@@ -41,12 +41,12 @@ public class ChartOfAccountsController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateChartOfAccountCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
     [HttpGet("categories")]
     [RequirePermission("fundacct.accounts.read")]
     public async Task<IActionResult> ListCategories()
-        => Ok(await _sender.Send(new ListAccountCategoriesQuery()));
+        => Ok(await _sender.Send(new ListAccountCategoriesQuery(), HttpContext.RequestAborted));
 }

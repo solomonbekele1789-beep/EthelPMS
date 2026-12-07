@@ -24,13 +24,13 @@ public class DisposalsController : ControllerBase
         [FromQuery] DisposalStatus? status,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListDisposalsQuery(status, page, pageSize)));
+        => Ok(await _sender.Send(new ListDisposalsQuery(status, page, pageSize), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("assets.disposals.create")]
     public async Task<IActionResult> Initiate(InitiateDisposalCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/asset-disposals/{id}", new { id });
     }
 
@@ -39,7 +39,7 @@ public class DisposalsController : ControllerBase
     public async Task<IActionResult> Complete(Guid id, CompleteDisposalCommand command)
     {
         if (id != command.DisposalId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

@@ -25,13 +25,13 @@ public class TrainingProgramsController : ControllerBase
         [FromQuery] TrainingCategory? category,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListTrainingProgramsQuery(projectId, category, page, pageSize)));
+        => Ok(await _sender.Send(new ListTrainingProgramsQuery(projectId, category, page, pageSize), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("training.programs.create")]
     public async Task<IActionResult> Create(CreateTrainingProgramCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/training-programs/{id}", new { id });
     }
 
@@ -40,7 +40,7 @@ public class TrainingProgramsController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateTrainingProgramCommand command)
     {
         if (id != command.ProgramId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

@@ -21,7 +21,7 @@ public class TaskBoardsController : ControllerBase
     [RequirePermission("tasks.boards.read")]
     public async Task<IActionResult> Get(Guid id)
     {
-        var result = await _sender.Send(new GetTaskBoardQuery(id));
+        var result = await _sender.Send(new GetTaskBoardQuery(id), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -29,7 +29,7 @@ public class TaskBoardsController : ControllerBase
     [RequirePermission("tasks.boards.create")]
     public async Task<IActionResult> Create(CreateTaskBoardCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 }

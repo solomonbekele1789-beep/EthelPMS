@@ -19,5 +19,5 @@ public class PartnershipDashboardController : ControllerBase
     [HttpGet]
     [RequirePermission("partnerships.dashboard.read")]
     public async Task<IActionResult> Get()
-        => Ok(await _sender.Send(new GetPartnershipDashboardQuery()));
+        => Ok(await _sender.Send(new GetPartnershipDashboardQuery(), HttpContext.RequestAborted));
 }

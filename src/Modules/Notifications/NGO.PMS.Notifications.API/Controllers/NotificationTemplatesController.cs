@@ -25,7 +25,7 @@ public class NotificationTemplatesController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
     {
-        var result = await _sender.Send(new ListNotificationTemplatesQuery(isActive, page, pageSize));
+        var result = await _sender.Send(new ListNotificationTemplatesQuery(isActive, page, pageSize), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -33,7 +33,7 @@ public class NotificationTemplatesController : ControllerBase
     [RequirePermission("notifications.templates.create")]
     public async Task<IActionResult> Create(CreateNotificationTemplateCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(List), new { id }, new { id });
     }
 
@@ -44,7 +44,7 @@ public class NotificationTemplatesController : ControllerBase
         if (id != command.Id)
             return BadRequest("Route id does not match command id.");
 
-        var templateId = await _sender.Send(command);
+        var templateId = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id = templateId });
     }
 }

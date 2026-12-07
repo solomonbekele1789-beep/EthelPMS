@@ -20,13 +20,13 @@ public class AssetCategoriesController : ControllerBase
     [HttpGet]
     [RequirePermission("assets.categories.read")]
     public async Task<IActionResult> List([FromQuery] string? search)
-        => Ok(await _sender.Send(new ListAssetCategoriesQuery(search)));
+        => Ok(await _sender.Send(new ListAssetCategoriesQuery(search), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("assets.categories.create")]
     public async Task<IActionResult> Create(CreateAssetCategoryCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/asset-categories/{id}", new { id });
     }
 
@@ -35,7 +35,7 @@ public class AssetCategoriesController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateAssetCategoryCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

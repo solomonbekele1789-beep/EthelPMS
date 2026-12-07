@@ -23,21 +23,21 @@ public class PartnerComplianceController : ControllerBase
     [RequirePermission("partnerships.compliance.create")]
     public async Task<IActionResult> Create(CreateComplianceCheckCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/partner-compliance/{id}", new { id });
     }
 
     [HttpGet]
     [RequirePermission("partnerships.compliance.read")]
     public async Task<IActionResult> List([FromQuery] Guid? subGranteeId)
-        => Ok(await _sender.Send(new GetComplianceChecksQuery(subGranteeId)));
+        => Ok(await _sender.Send(new GetComplianceChecksQuery(subGranteeId), HttpContext.RequestAborted));
 
     [HttpPut("{id:guid}/complete")]
     [RequirePermission("partnerships.compliance.update")]
     public async Task<IActionResult> Complete(Guid id, CompleteComplianceCheckCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -46,7 +46,7 @@ public class PartnerComplianceController : ControllerBase
     public async Task<IActionResult> RequireFollowUp(Guid id, RequireComplianceFollowUpCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

@@ -30,18 +30,18 @@ public class TrainingSessionsController : ControllerBase
         [FromQuery] DateTime? toDate,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20)
-        => Ok(await _sender.Send(new ListTrainingSessionsQuery(programId, status, fromDate, toDate, page, pageSize)));
+        => Ok(await _sender.Send(new ListTrainingSessionsQuery(programId, status, fromDate, toDate, page, pageSize), HttpContext.RequestAborted));
 
     [HttpGet("{id:guid}")]
     [RequirePermission("training.sessions.read")]
     public async Task<IActionResult> Get(Guid id)
-        => Ok(await _sender.Send(new GetTrainingSessionQuery(id)));
+        => Ok(await _sender.Send(new GetTrainingSessionQuery(id), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("training.sessions.create")]
     public async Task<IActionResult> Create(CreateTrainingSessionCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(Get), new { id }, new { id });
     }
 
@@ -49,7 +49,7 @@ public class TrainingSessionsController : ControllerBase
     [RequirePermission("training.sessions.update")]
     public async Task<IActionResult> Complete(Guid id)
     {
-        await _sender.Send(new CompleteTrainingSessionCommand(id));
+        await _sender.Send(new CompleteTrainingSessionCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -58,7 +58,7 @@ public class TrainingSessionsController : ControllerBase
     public async Task<IActionResult> RegisterParticipant(Guid id, RegisterParticipantCommand command)
     {
         if (id != command.TrainingSessionId) return BadRequest();
-        var participantId = await _sender.Send(command);
+        var participantId = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/training-sessions/{id}/participants/{participantId}", new { id = participantId });
     }
 
@@ -67,7 +67,7 @@ public class TrainingSessionsController : ControllerBase
     public async Task<IActionResult> RecordAttendance(Guid participantId, RecordAttendanceCommand command)
     {
         if (participantId != command.TrainingParticipantId) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }

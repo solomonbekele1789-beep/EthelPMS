@@ -22,21 +22,21 @@ public class ReportSchedulesController : ControllerBase
     [RequirePermission("reports.schedules.create")]
     public async Task<IActionResult> Create(CreateReportScheduleCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return CreatedAtAction(nameof(List), new { id }, new { id });
     }
 
     [HttpGet]
     [RequirePermission("reports.schedules.read")]
     public async Task<IActionResult> List()
-        => Ok(await _sender.Send(new GetReportSchedulesQuery()));
+        => Ok(await _sender.Send(new GetReportSchedulesQuery(), HttpContext.RequestAborted));
 
     [HttpPut("{id:guid}")]
     [RequirePermission("reports.schedules.update")]
     public async Task<IActionResult> Update(Guid id, UpdateReportScheduleCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 
@@ -44,7 +44,7 @@ public class ReportSchedulesController : ControllerBase
     [RequirePermission("reports.schedules.delete")]
     public async Task<IActionResult> Delete(Guid id)
     {
-        await _sender.Send(new DeleteReportScheduleCommand(id));
+        await _sender.Send(new DeleteReportScheduleCommand(id), HttpContext.RequestAborted);
         return NoContent();
     }
 }

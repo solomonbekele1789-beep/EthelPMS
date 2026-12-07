@@ -22,7 +22,7 @@ public class OrgSettingsController : ControllerBase
     [RequirePermission("settings.org.manage")]
     public async Task<IActionResult> List([FromQuery] string? module = null, [FromQuery] string? category = null)
     {
-        var result = await _sender.Send(new GetOrgSettingsQuery(module, category));
+        var result = await _sender.Send(new GetOrgSettingsQuery(module, category), HttpContext.RequestAborted);
         return Ok(result);
     }
 
@@ -30,7 +30,7 @@ public class OrgSettingsController : ControllerBase
     [RequirePermission("settings.org.manage")]
     public async Task<IActionResult> GetByKey(string key)
     {
-        var result = await _sender.Send(new GetOrgSettingByKeyQuery(key));
+        var result = await _sender.Send(new GetOrgSettingByKeyQuery(key), HttpContext.RequestAborted);
         return result is not null ? Ok(result) : NotFound();
     }
 
@@ -38,7 +38,7 @@ public class OrgSettingsController : ControllerBase
     [RequirePermission("settings.org.manage")]
     public async Task<IActionResult> Upsert([FromBody] UpsertOrgSettingCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Ok(new { id });
     }
 }

@@ -19,18 +19,18 @@ public class BankAccountsController : ControllerBase
     [HttpGet("summary")]
     [RequirePermission("cashbank.accounts.read")]
     public async Task<IActionResult> Summary()
-        => Ok(await _sender.Send(new GetCashBankSummaryQuery()));
+        => Ok(await _sender.Send(new GetCashBankSummaryQuery(), HttpContext.RequestAborted));
 
     [HttpGet]
     [RequirePermission("cashbank.accounts.read")]
     public async Task<IActionResult> List([FromQuery] bool? isActive = null, [FromQuery] string? currencyCode = null)
-        => Ok(await _sender.Send(new ListBankAccountsQuery(isActive, currencyCode)));
+        => Ok(await _sender.Send(new ListBankAccountsQuery(isActive, currencyCode), HttpContext.RequestAborted));
 
     [HttpPost]
     [RequirePermission("cashbank.accounts.create")]
     public async Task<IActionResult> Create(CreateBankAccountCommand command)
     {
-        var id = await _sender.Send(command);
+        var id = await _sender.Send(command, HttpContext.RequestAborted);
         return Created($"api/v1/cash-bank/accounts/{id}", new { id });
     }
 
@@ -39,7 +39,7 @@ public class BankAccountsController : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateBankAccountCommand command)
     {
         if (id != command.Id) return BadRequest();
-        await _sender.Send(command);
+        await _sender.Send(command, HttpContext.RequestAborted);
         return NoContent();
     }
 }
