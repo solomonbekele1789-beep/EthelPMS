@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.Feedback.Application.Commands.AcknowledgeFeedback;
 using NGO.PMS.Feedback.Application.Commands.AddFeedbackResponse;
 using NGO.PMS.Feedback.Application.Commands.AssignFeedback;
@@ -17,6 +18,7 @@ namespace NGO.PMS.Feedback.API.Controllers;
 [ApiController]
 [Route("api/v1/feedback")]
 [Authorize]
+[RequireModule("feedback")]
 public class FeedbackController : ControllerBase
 {
     private readonly ISender _sender;

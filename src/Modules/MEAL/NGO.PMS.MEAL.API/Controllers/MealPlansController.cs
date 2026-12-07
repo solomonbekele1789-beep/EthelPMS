@@ -19,6 +19,7 @@ namespace NGO.PMS.MEAL.API.Controllers;
 [ApiController]
 [Route("api/v1/meal-plans")]
 [Authorize]
+[RequireModule("meal")]
 public class MealPlansController : ControllerBase
 {
     private readonly ISender _sender;

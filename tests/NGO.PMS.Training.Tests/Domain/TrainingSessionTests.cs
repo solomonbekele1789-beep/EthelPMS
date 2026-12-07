@@ -8,10 +8,12 @@ namespace NGO.PMS.Training.Tests.Domain;
 public class TrainingSessionTests
 {
     private readonly Guid _programId = Guid.NewGuid();
+    private readonly Guid _orgId = Guid.NewGuid();
 
     private TrainingSession CreateDefaultSession()
     {
         return TrainingSession.Create(
+            _orgId,
             _programId,
             "First Aid Training",
             DateTime.UtcNow.AddDays(7),
@@ -24,6 +26,7 @@ public class TrainingSessionTests
         var scheduledDate = DateTime.UtcNow.AddDays(14);
 
         var session = TrainingSession.Create(
+            _orgId,
             _programId,
             "Agricultural Best Practices",
             scheduledDate,

@@ -16,6 +16,7 @@ public class CreateTrainerCommandHandler : IRequestHandler<CreateTrainerCommand,
     public async Task<Guid> Handle(CreateTrainerCommand request, CancellationToken ct)
     {
         var trainer = Trainer.Create(
+            _currentUser.OrganizationId,
             request.FullName, request.IsInternal, request.Email,
             request.Phone, request.Specialization, request.Organization);
 

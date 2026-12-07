@@ -103,6 +103,40 @@ public class GlobalExceptionHandler : IExceptionHandler
                     errorDetails = new[] { new ApiError("INVALID_CREDENTIALS", string.IsNullOrWhiteSpace(unauthEx.Message) ? "Authentication required." : unauthEx.Message) }
                 }),
 
+            // Domain entities throw these for business-rule violations instead of BusinessRuleException
+            InvalidOperationException invalidOpEx => (
+                (HttpStatusCode)422,
+                (object)new
+                {
+                    success = false,
+                    code = "BUSINESS_RULE_VIOLATION",
+                    message = invalidOpEx.Message,
+                    detail = invalidOpEx.Message,
+                    errorDetails = new[] { new ApiError("BUSINESS_RULE_VIOLATION", invalidOpEx.Message) }
+                }),
+
+            KeyNotFoundException keyEx => (
+                HttpStatusCode.NotFound,
+                (object)new
+                {
+                    success = false,
+                    code = "NOT_FOUND",
+                    message = keyEx.Message,
+                    detail = keyEx.Message,
+                    errorDetails = new[] { new ApiError("NOT_FOUND", keyEx.Message) }
+                }),
+
+            ArgumentException argEx => (
+                HttpStatusCode.BadRequest,
+                (object)new
+                {
+                    success = false,
+                    code = "VALIDATION_ERROR",
+                    message = argEx.Message,
+                    detail = argEx.Message,
+                    errorDetails = new[] { new ApiError("VALIDATION_ERROR", argEx.Message) }
+                }),
+
             OperationCanceledException => (
                 HttpStatusCode.BadRequest,
                 (object)new

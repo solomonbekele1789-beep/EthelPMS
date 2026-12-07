@@ -12,6 +12,8 @@ public class RiskMitigationConfiguration : IEntityTypeConfiguration<RiskMitigati
 
         builder.HasKey(e => e.Id);
 
+        builder.Property(e => e.OrganizationId).IsRequired();
+
         builder.Property(e => e.Action)
             .IsRequired()
             .HasMaxLength(500);

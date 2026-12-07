@@ -13,6 +13,7 @@ namespace NGO.PMS.Procurement.API.Controllers;
 [ApiController]
 [Route("api/v1/purchase-orders")]
 [Authorize]
+[RequireModule("procurement")]
 public class PurchaseOrdersController : ControllerBase
 {
     private readonly ISender _sender;

@@ -9,6 +9,7 @@ namespace NGO.PMS.Training.Domain.Entities;
 /// </summary>
 public class TrainingSession : AuditableEntity
 {
+    public Guid OrganizationId { get; private set; }
     public Guid TrainingProgramId { get; private set; }
     public string Title { get; private set; } = string.Empty;
     public string? Venue { get; private set; }
@@ -22,6 +23,7 @@ public class TrainingSession : AuditableEntity
     public ICollection<TrainingParticipant> Participants { get; private set; } = [];
 
     public static TrainingSession Create(
+        Guid organizationId,
         Guid trainingProgramId, string title, DateTime scheduledDate,
         string? venue = null, DateTime? endDate = null,
         int? maxParticipants = null, string? notes = null)
@@ -31,6 +33,7 @@ public class TrainingSession : AuditableEntity
 
         return new TrainingSession
         {
+            OrganizationId = organizationId,
             TrainingProgramId = trainingProgramId,
             Title = title.Trim(),
             ScheduledDate = scheduledDate,

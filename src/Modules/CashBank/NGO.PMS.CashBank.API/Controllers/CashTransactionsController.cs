@@ -11,6 +11,7 @@ namespace NGO.PMS.CashBank.API.Controllers;
 [ApiController]
 [Route("api/v1/cash-bank/transactions")]
 [Authorize]
+[RequireModule("cashbank")]
 public class CashTransactionsController : ControllerBase
 {
     private readonly ISender _sender;

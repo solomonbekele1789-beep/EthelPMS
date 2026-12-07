@@ -21,6 +21,7 @@ namespace NGO.PMS.Reporting.API.Controllers;
 [ApiController]
 [Route("api/v1/reports")]
 [Authorize]
+[RequireModule("reporting")]
 public class ReportsController : ControllerBase
 {
     private readonly ISender _sender;

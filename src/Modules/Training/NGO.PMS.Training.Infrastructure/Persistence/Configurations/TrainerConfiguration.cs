@@ -11,6 +11,7 @@ public class TrainerConfiguration : IEntityTypeConfiguration<Trainer>
         builder.ToTable("trainers");
         builder.HasKey(e => e.Id);
 
+        builder.Property(e => e.OrganizationId).IsRequired();
         builder.Property(e => e.FullName).IsRequired().HasMaxLength(200);
         builder.Property(e => e.Email).HasMaxLength(200);
         builder.Property(e => e.Phone).HasMaxLength(50);

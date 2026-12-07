@@ -12,6 +12,7 @@ namespace NGO.PMS.Planning.API.Controllers;
 [ApiController]
 [Route("api/v1/activities/{activityId:guid}/dips")]
 [Authorize]
+[RequireModule("planning")]
 public class DipController : ControllerBase
 {
     private readonly ISender _sender;

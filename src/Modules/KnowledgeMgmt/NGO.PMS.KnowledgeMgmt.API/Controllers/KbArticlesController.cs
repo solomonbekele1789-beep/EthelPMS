@@ -18,8 +18,9 @@ using NGO.PMS.SharedKernel.Authorization;
 namespace NGO.PMS.KnowledgeMgmt.API.Controllers;
 
 [ApiController]
-[Route("api/kb/articles")]
+[Route("api/v1/knowledge/articles")]
 [Authorize]
+[RequireModule("knowledge")]
 public class KbArticlesController : ControllerBase
 {
     private readonly ISender _sender;

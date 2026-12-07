@@ -20,6 +20,7 @@ namespace NGO.PMS.Participants.API.Controllers;
 [ApiController]
 [Route("api/v1/participants")]
 [Authorize]
+[RequireModule("participants")]
 public class ParticipantsController : ControllerBase
 {
     private readonly ISender _sender;

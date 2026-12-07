@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.HR.Application.Commands.Attendance;
 
 namespace NGO.PMS.HR.API.Controllers;
@@ -8,6 +9,7 @@ namespace NGO.PMS.HR.API.Controllers;
 [ApiController]
 [Route("api/v1/hr/attendance")]
 [Authorize]
+[RequireModule("hr")]
 public class AttendanceController : ControllerBase
 {
     private readonly IMediator _mediator;

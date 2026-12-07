@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.Documents.Application.Commands;
 using NGO.PMS.Documents.Application.Queries;
 using NGO.PMS.Documents.Domain.Entities;
@@ -10,6 +11,7 @@ namespace NGO.PMS.Documents.API.Controllers;
 [ApiController]
 [Route("api/v1/documents/contracts")]
 [Authorize]
+[RequireModule("documents")]
 public class ContractsController : ControllerBase
 {
     private readonly IMediator _mediator;

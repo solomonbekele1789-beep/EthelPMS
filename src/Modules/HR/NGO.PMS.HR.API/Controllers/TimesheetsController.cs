@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.HR.Application.Commands.Timesheets;
 using NGO.PMS.HR.Application.DTOs;
 using NGO.PMS.HR.Application.Queries;
@@ -11,6 +12,7 @@ namespace NGO.PMS.HR.API.Controllers;
 [ApiController]
 [Route("api/v1/hr/timesheets")]
 [Authorize]
+[RequireModule("hr")]
 public class TimesheetsController : ControllerBase
 {
     private readonly IMediator _mediator;

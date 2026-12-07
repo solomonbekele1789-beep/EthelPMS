@@ -6,6 +6,7 @@ namespace NGO.PMS.Risk.Domain.Entities;
 
 public class RiskMitigation : AuditableEntity
 {
+    public Guid OrganizationId { get; private set; }
     public Guid RiskId { get; private set; }
     public string Action { get; private set; } = string.Empty;
     public string? ResponsiblePerson { get; private set; }
@@ -22,6 +23,7 @@ public class RiskMitigation : AuditableEntity
     private RiskMitigation() { }
 
     public static RiskMitigation Create(
+        Guid organizationId,
         Guid riskId,
         string action,
         DateTime plannedDate,
@@ -32,6 +34,7 @@ public class RiskMitigation : AuditableEntity
     {
         var mitigation = new RiskMitigation
         {
+            OrganizationId = organizationId,
             RiskId = riskId,
             Action = action,
             PlannedDate = plannedDate,

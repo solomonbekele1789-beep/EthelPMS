@@ -18,6 +18,7 @@ namespace NGO.PMS.Risk.API.Controllers;
 [ApiController]
 [Route("api/v1/risks")]
 [Authorize]
+[RequireModule("risk")]
 public class RisksController : ControllerBase
 {
     private readonly ISender _sender;

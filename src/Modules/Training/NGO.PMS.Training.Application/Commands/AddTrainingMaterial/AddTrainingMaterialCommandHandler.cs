@@ -16,6 +16,7 @@ public class AddTrainingMaterialCommandHandler : IRequestHandler<AddTrainingMate
     public async Task<Guid> Handle(AddTrainingMaterialCommand request, CancellationToken ct)
     {
         var material = TrainingMaterial.Create(
+            _currentUser.OrganizationId,
             request.TrainingProgramId, request.Title, request.MaterialType,
             request.Description, request.FileUrl);
 

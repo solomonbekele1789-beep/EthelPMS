@@ -52,6 +52,22 @@ public sealed class AuditSaveChangesInterceptor : Microsoft.EntityFrameworkCore.
         return await base.SavedChangesAsync(eventData, result, ct);
     }
 
+    private static readonly HashSet<string> SensitiveColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Auth credentials
+        "password_hash", "token_hash", "secret_key", "api_key", "private_key",
+        // Beneficiary PII (Participants module) — GDPR / humanitarian data protection
+        "id_number", "national_id", "phone", "phone_number", "date_of_birth", "dob",
+        "address", "vulnerability_score", "photo_url",
+        // Whistleblower / Feedback PII
+        "submitter_name", "submitter_contact",
+        // General personal data
+        "bank_account_number", "tax_id"
+    };
+
+    private static object? Redact(string columnName, object? value)
+        => SensitiveColumns.Contains(columnName) ? "[REDACTED]" : value;
+
     private List<AuditEntry> CollectAuditEntries(DbContext context)
     {
         var entries = new List<AuditEntry>();
@@ -86,16 +102,16 @@ public sealed class AuditSaveChangesInterceptor : Microsoft.EntityFrameworkCore.
                 case EntityState.Added:
                     auditEntry.NewValues = entry.Properties
                         .Where(p => p.CurrentValue is not null)
-                        .ToDictionary(p => p.Metadata.GetColumnName(), p => p.CurrentValue);
+                        .ToDictionary(p => p.Metadata.GetColumnName(), p => Redact(p.Metadata.GetColumnName(), p.CurrentValue));
                     break;
 
                 case EntityState.Modified:
                     auditEntry.OldValues = entry.Properties
                         .Where(p => p.IsModified)
-                        .ToDictionary(p => p.Metadata.GetColumnName(), p => p.OriginalValue);
+                        .ToDictionary(p => p.Metadata.GetColumnName(), p => Redact(p.Metadata.GetColumnName(), p.OriginalValue));
                     auditEntry.NewValues = entry.Properties
                         .Where(p => p.IsModified)
-                        .ToDictionary(p => p.Metadata.GetColumnName(), p => p.CurrentValue);
+                        .ToDictionary(p => p.Metadata.GetColumnName(), p => Redact(p.Metadata.GetColumnName(), p.CurrentValue));
                     auditEntry.ChangedColumns = entry.Properties
                         .Where(p => p.IsModified)
                         .Select(p => p.Metadata.GetColumnName())
@@ -104,7 +120,7 @@ public sealed class AuditSaveChangesInterceptor : Microsoft.EntityFrameworkCore.
 
                 case EntityState.Deleted:
                     auditEntry.OldValues = entry.Properties
-                        .ToDictionary(p => p.Metadata.GetColumnName(), p => p.OriginalValue);
+                        .ToDictionary(p => p.Metadata.GetColumnName(), p => Redact(p.Metadata.GetColumnName(), p.OriginalValue));
                     break;
             }
 

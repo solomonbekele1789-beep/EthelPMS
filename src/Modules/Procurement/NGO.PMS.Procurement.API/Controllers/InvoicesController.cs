@@ -9,6 +9,7 @@ namespace NGO.PMS.Procurement.API.Controllers;
 [ApiController]
 [Route("api/v1/supplier-invoices")]
 [Authorize]
+[RequireModule("procurement")]
 public class InvoicesController : ControllerBase
 {
     private readonly ISender _sender;

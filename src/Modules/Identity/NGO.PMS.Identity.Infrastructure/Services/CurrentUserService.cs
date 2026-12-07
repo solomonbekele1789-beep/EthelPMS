@@ -13,8 +13,15 @@ public class CurrentUserService : ICurrentUserService
     public Guid UserId => Guid.TryParse(
         _accessor.HttpContext?.User.FindFirstValue("sub"), out var id) ? id : Guid.Empty;
 
-    public Guid OrganizationId => Guid.TryParse(
-        _accessor.HttpContext?.User.FindFirstValue("tenant_id"), out var id) ? id : Guid.Empty;
+    public Guid OrganizationId
+    {
+        get
+        {
+            var raw = _accessor.HttpContext?.User.FindFirstValue("tenant_id")
+                   ?? _accessor.HttpContext?.User.FindFirstValue("org_id");
+            return Guid.TryParse(raw, out var id) ? id : Guid.Empty;
+        }
+    }
 
     public string Email =>
         _accessor.HttpContext?.User.FindFirstValue("email") ?? string.Empty;

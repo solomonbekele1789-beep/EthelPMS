@@ -12,6 +12,7 @@ namespace NGO.PMS.Assets.API.Controllers;
 [ApiController]
 [Route("api/v1/asset-disposals")]
 [Authorize]
+[RequireModule("assets")]
 public class DisposalsController : ControllerBase
 {
     private readonly ISender _sender;

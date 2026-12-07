@@ -10,6 +10,7 @@ namespace NGO.PMS.FundAccounting.API.Controllers;
 [ApiController]
 [Route("api/v1/finance/statements")]
 [Authorize]
+[RequireModule("fundaccounting")]
 public class FinancialStatementsController : ControllerBase
 {
     private readonly ISender _sender;
@@ -41,6 +42,7 @@ public class FinancialStatementsController : ControllerBase
 [ApiController]
 [Route("api/v1/finance")]
 [Authorize]
+[RequireModule("fundaccounting")]
 public class SubLedgersController : ControllerBase
 {
     private readonly ISender _sender;

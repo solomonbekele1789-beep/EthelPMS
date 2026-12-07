@@ -10,6 +10,7 @@ namespace NGO.PMS.CashBank.API.Controllers;
 [ApiController]
 [Route("api/v1/cash-bank/reconciliations")]
 [Authorize]
+[RequireModule("cashbank")]
 public class BankReconciliationsController : ControllerBase
 {
     private readonly ISender _sender;

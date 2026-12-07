@@ -15,6 +15,7 @@ namespace NGO.PMS.Participants.API.Controllers;
 [ApiController]
 [Route("api/v1/graduation-tracking")]
 [Authorize]
+[RequireModule("participants")]
 public class GraduationTrackingController : ControllerBase
 {
     private readonly ISender _sender;

@@ -102,6 +102,7 @@ public class RiskTests
     {
         var risk = CreateDefaultRisk();
         var mitigation = RiskMitigation.Create(
+            _orgId,
             risk.Id,
             "Hire additional staff",
             DateTime.UtcNow.AddDays(30));
@@ -118,6 +119,7 @@ public class RiskTests
     {
         var risk = CreateDefaultRisk();
         var mitigation = RiskMitigation.Create(
+            _orgId,
             risk.Id,
             "Hire additional staff",
             DateTime.UtcNow.AddDays(30));

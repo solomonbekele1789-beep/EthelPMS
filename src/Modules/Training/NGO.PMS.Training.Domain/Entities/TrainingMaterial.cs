@@ -7,6 +7,7 @@ namespace NGO.PMS.Training.Domain.Entities;
 /// </summary>
 public class TrainingMaterial : AuditableEntity
 {
+    public Guid OrganizationId { get; private set; }
     public Guid TrainingProgramId { get; private set; }
     public string Title { get; private set; } = string.Empty;
     public string? Description { get; private set; }
@@ -14,6 +15,7 @@ public class TrainingMaterial : AuditableEntity
     public string MaterialType { get; private set; } = string.Empty;
 
     public static TrainingMaterial Create(
+        Guid organizationId,
         Guid trainingProgramId, string title, string materialType,
         string? description = null, string? fileUrl = null)
     {
@@ -22,6 +24,7 @@ public class TrainingMaterial : AuditableEntity
 
         return new TrainingMaterial
         {
+            OrganizationId = organizationId,
             TrainingProgramId = trainingProgramId,
             Title = title.Trim(),
             MaterialType = materialType.Trim(),

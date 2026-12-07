@@ -11,6 +11,7 @@ public class TrainingProgramConfiguration : IEntityTypeConfiguration<TrainingPro
         builder.ToTable("training_programs");
         builder.HasKey(e => e.Id);
 
+        builder.Property(e => e.OrganizationId).IsRequired();
         builder.Property(e => e.Title).IsRequired().HasMaxLength(200);
         builder.Property(e => e.Description).HasMaxLength(2000);
         builder.Property(e => e.Category).HasConversion<string>().IsRequired().HasMaxLength(50);
@@ -18,7 +19,8 @@ public class TrainingProgramConfiguration : IEntityTypeConfiguration<TrainingPro
         builder.Property(e => e.TotalSessions).IsRequired();
         builder.Property(e => e.IsActive).IsRequired();
 
-        builder.HasQueryFilter(e => !e.IsDeleted);
+        // Soft-delete and tenant filters are handled by MultiTenantDbContext base class.
+        // A local HasQueryFilter here would shadow the combined base-class filter.
 
         builder.HasMany(e => e.Sessions)
             .WithOne()

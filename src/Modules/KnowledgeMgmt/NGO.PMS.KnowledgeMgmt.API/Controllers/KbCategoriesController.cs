@@ -10,8 +10,9 @@ using NGO.PMS.SharedKernel.Authorization;
 namespace NGO.PMS.KnowledgeMgmt.API.Controllers;
 
 [ApiController]
-[Route("api/kb/categories")]
+[Route("api/v1/knowledge/categories")]
 [Authorize]
+[RequireModule("knowledge")]
 public class KbCategoriesController : ControllerBase
 {
     private readonly ISender _sender;

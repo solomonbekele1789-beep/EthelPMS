@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.HR.Application.DTOs;
 using NGO.PMS.HR.Application.Queries;
 using System.Text;
@@ -10,6 +11,7 @@ namespace NGO.PMS.HR.API.Controllers;
 [ApiController]
 [Route("api/v1/hr/payroll-allocation")]
 [Authorize]
+[RequireModule("hr")]
 public class PayrollExportController : ControllerBase
 {
     private readonly IMediator _mediator;

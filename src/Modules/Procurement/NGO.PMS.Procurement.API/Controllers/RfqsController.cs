@@ -11,6 +11,7 @@ namespace NGO.PMS.Procurement.API.Controllers;
 [ApiController]
 [Route("api/v1/rfqs")]
 [Authorize]
+[RequireModule("procurement")]
 public class RfqsController : ControllerBase
 {
     private readonly ISender _sender;

@@ -9,6 +9,7 @@ namespace NGO.PMS.Partnerships.API.Controllers;
 [ApiController]
 [Route("api/v1/partnerships/dashboard")]
 [Authorize]
+[RequireModule("partnerships")]
 public class PartnershipDashboardController : ControllerBase
 {
     private readonly ISender _sender;

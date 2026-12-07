@@ -13,6 +13,7 @@ namespace NGO.PMS.SystemReports.API.Controllers;
 [ApiController]
 [Route("api/v1/system-report-templates")]
 [Authorize]
+[RequireModule("systemreports")]
 public class ReportTemplatesController : ControllerBase
 {
     private readonly ISender _sender;

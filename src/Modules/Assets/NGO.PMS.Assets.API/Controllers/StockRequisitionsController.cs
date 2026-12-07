@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.Assets.Application.Commands.StockRequisitions.ApproveStockRequisition;
 using NGO.PMS.Assets.Application.Commands.StockRequisitions.CreateStockRequisition;
 using NGO.PMS.Assets.Application.Queries.ListStockRequisitions;
@@ -11,6 +12,7 @@ namespace NGO.PMS.Assets.API.Controllers;
 [ApiController]
 [Route("api/v1/assets/requisitions")]
 [Authorize]
+[RequireModule("assets")]
 public class StockRequisitionsController : ControllerBase
 {
     private readonly IMediator _mediator;

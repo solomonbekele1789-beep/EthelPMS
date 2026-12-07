@@ -13,6 +13,7 @@ namespace NGO.PMS.Donors.API.Controllers;
 [ApiController]
 [Route("api/v1/donors")]
 [Authorize]
+[RequireModule("donors")]
 public class DonorsController : ControllerBase
 {
     private readonly ISender _sender;

@@ -16,6 +16,7 @@ public class CreateTrainingEvaluationCommandHandler : IRequestHandler<CreateTrai
     public async Task<Guid> Handle(CreateTrainingEvaluationCommand request, CancellationToken ct)
     {
         var evaluation = TrainingEvaluation.Create(
+            _currentUser.OrganizationId,
             request.TrainingSessionId, request.OverallRating, request.EvaluationDate,
             request.EvaluatedBy, request.Feedback, request.Recommendations);
 

@@ -10,6 +10,7 @@ namespace NGO.PMS.Procurement.API.Controllers;
 [ApiController]
 [Route("api/v1/goods-receipts")]
 [Authorize]
+[RequireModule("procurement")]
 public class GoodsReceiptsController : ControllerBase
 {
     private readonly ISender _sender;

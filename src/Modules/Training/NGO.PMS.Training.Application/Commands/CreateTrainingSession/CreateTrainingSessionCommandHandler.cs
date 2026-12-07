@@ -16,6 +16,7 @@ public class CreateTrainingSessionCommandHandler : IRequestHandler<CreateTrainin
     public async Task<Guid> Handle(CreateTrainingSessionCommand request, CancellationToken ct)
     {
         var session = TrainingSession.Create(
+            _currentUser.OrganizationId,
             request.TrainingProgramId, request.Title, request.ScheduledDate,
             request.Venue, request.EndDate, request.MaxParticipants, request.Notes);
 

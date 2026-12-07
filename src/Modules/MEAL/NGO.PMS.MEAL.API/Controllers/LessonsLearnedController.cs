@@ -10,6 +10,7 @@ namespace NGO.PMS.MEAL.API.Controllers;
 [ApiController]
 [Route("api/v1/lessons-learned")]
 [Authorize]
+[RequireModule("meal")]
 public class LessonsLearnedController : ControllerBase
 {
     private readonly ISender _sender;

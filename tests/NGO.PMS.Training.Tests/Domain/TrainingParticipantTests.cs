@@ -8,6 +8,7 @@ namespace NGO.PMS.Training.Tests.Domain;
 public class TrainingParticipantTests
 {
     private readonly Guid _sessionId = Guid.NewGuid();
+    private readonly Guid _orgId = Guid.NewGuid();
 
     [Fact]
     public void Create_ValidInput_ReturnsParticipant()
@@ -15,6 +16,7 @@ public class TrainingParticipantTests
         var participantId = Guid.NewGuid();
 
         var participant = TrainingParticipant.Create(
+            _orgId,
             _sessionId, "Jane Doe", participantId);
 
         participant.TrainingSessionId.Should().Be(_sessionId);
@@ -32,6 +34,7 @@ public class TrainingParticipantTests
     {
         var participantId = Guid.NewGuid();
         var participant = TrainingParticipant.Create(
+            _orgId,
             _sessionId, "Jane Doe", participantId);
 
         participant.MarkAttended();
@@ -47,6 +50,7 @@ public class TrainingParticipantTests
     public void MarkAbsent_SetsAbsentStatus()
     {
         var participant = TrainingParticipant.Create(
+            _orgId,
             _sessionId, "John Smith", Guid.NewGuid());
 
         participant.MarkAbsent();
@@ -59,6 +63,7 @@ public class TrainingParticipantTests
     public void RecordScores_ValidScores_UpdatesScores()
     {
         var participant = TrainingParticipant.Create(
+            _orgId,
             _sessionId, "Jane Doe", Guid.NewGuid());
 
         participant.RecordScores(preTestScore: 65.5m, postTestScore: 88.0m);

@@ -11,6 +11,7 @@ namespace NGO.PMS.Projects.API.Controllers;
 [ApiController]
 [Route("api/v1/outcomes/{outcomeId:guid}/outputs")]
 [Authorize]
+[RequireModule("projects")]
 public class OutputsController : ControllerBase
 {
     private readonly ISender _sender;

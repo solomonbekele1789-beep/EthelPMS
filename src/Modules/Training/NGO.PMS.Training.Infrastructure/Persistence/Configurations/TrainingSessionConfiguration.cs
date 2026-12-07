@@ -11,6 +11,7 @@ public class TrainingSessionConfiguration : IEntityTypeConfiguration<TrainingSes
         builder.ToTable("training_sessions");
         builder.HasKey(e => e.Id);
 
+        builder.Property(e => e.OrganizationId).IsRequired();
         builder.Property(e => e.TrainingProgramId).IsRequired();
         builder.Property(e => e.Title).IsRequired().HasMaxLength(200);
         builder.Property(e => e.Venue).HasMaxLength(500);

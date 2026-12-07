@@ -12,6 +12,7 @@ namespace NGO.PMS.SystemReports.API.Controllers;
 [ApiController]
 [Route("api/v1/generated-reports")]
 [Authorize]
+[RequireModule("systemreports")]
 public class GeneratedReportsController : ControllerBase
 {
     private readonly ISender _sender;

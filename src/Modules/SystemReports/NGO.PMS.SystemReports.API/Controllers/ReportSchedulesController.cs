@@ -12,6 +12,7 @@ namespace NGO.PMS.SystemReports.API.Controllers;
 [ApiController]
 [Route("api/v1/report-schedules")]
 [Authorize]
+[RequireModule("systemreports")]
 public class ReportSchedulesController : ControllerBase
 {
     private readonly ISender _sender;

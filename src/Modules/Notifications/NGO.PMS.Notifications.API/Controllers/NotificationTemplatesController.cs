@@ -11,6 +11,7 @@ namespace NGO.PMS.Notifications.API.Controllers;
 [ApiController]
 [Route("api/v1/notification-templates")]
 [Authorize]
+[RequireModule("notifications")]
 public class NotificationTemplatesController : ControllerBase
 {
     private readonly ISender _sender;

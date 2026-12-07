@@ -12,6 +12,8 @@ public class RiskAssessmentConfiguration : IEntityTypeConfiguration<RiskAssessme
 
         builder.HasKey(e => e.Id);
 
+        builder.Property(e => e.OrganizationId).IsRequired();
+
         builder.Property(e => e.Likelihood)
             .HasConversion<string>()
             .IsRequired()

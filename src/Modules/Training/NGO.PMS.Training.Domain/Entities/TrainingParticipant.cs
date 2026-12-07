@@ -10,6 +10,7 @@ namespace NGO.PMS.Training.Domain.Entities;
 /// </summary>
 public class TrainingParticipant : AuditableEntity
 {
+    public Guid OrganizationId { get; private set; }
     public Guid TrainingSessionId { get; private set; }
     public Guid? ParticipantId { get; private set; }
     public string FullName { get; private set; } = string.Empty;
@@ -20,6 +21,7 @@ public class TrainingParticipant : AuditableEntity
     public string? CertificateNumber { get; private set; }
 
     public static TrainingParticipant Create(
+        Guid organizationId,
         Guid trainingSessionId, string fullName,
         Guid? participantId = null)
     {
@@ -32,6 +34,7 @@ public class TrainingParticipant : AuditableEntity
 
         return new TrainingParticipant
         {
+            OrganizationId = organizationId,
             TrainingSessionId = trainingSessionId,
             ParticipantId = participantId,
             FullName = fullName.Trim(),

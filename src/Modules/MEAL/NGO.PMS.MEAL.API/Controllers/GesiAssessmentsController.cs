@@ -10,6 +10,7 @@ namespace NGO.PMS.MEAL.API.Controllers;
 [ApiController]
 [Route("api/v1/gesi-assessments")]
 [Authorize]
+[RequireModule("meal")]
 public class GesiAssessmentsController : ControllerBase
 {
     private readonly ISender _sender;

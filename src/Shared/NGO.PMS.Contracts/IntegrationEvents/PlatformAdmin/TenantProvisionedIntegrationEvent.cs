@@ -4,4 +4,5 @@ public sealed record TenantProvisionedIntegrationEvent(
     Guid TenantId,
     string Slug,
     string Name,
-    string AdminEmail) : IntegrationEvent;
+    string AdminEmail,
+    string? AdminSetupToken = null) : IntegrationEvent;

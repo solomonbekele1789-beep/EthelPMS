@@ -11,6 +11,7 @@ public class TrainingEvaluationConfiguration : IEntityTypeConfiguration<Training
         builder.ToTable("training_evaluations");
         builder.HasKey(e => e.Id);
 
+        builder.Property(e => e.OrganizationId).IsRequired();
         builder.Property(e => e.TrainingSessionId).IsRequired();
         builder.Property(e => e.OverallRating).HasPrecision(3, 1).IsRequired();
         builder.Property(e => e.Feedback).HasMaxLength(4000);

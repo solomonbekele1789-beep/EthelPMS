@@ -12,6 +12,7 @@ namespace NGO.PMS.Settings.API.Controllers;
 [ApiController]
 [Route("api/v1/alert-thresholds")]
 [Authorize]
+[RequireModule("settings")]
 public class AlertThresholdsController : ControllerBase
 {
     private readonly ISender _sender;

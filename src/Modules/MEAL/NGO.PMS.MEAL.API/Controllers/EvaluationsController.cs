@@ -16,6 +16,7 @@ namespace NGO.PMS.MEAL.API.Controllers;
 [ApiController]
 [Route("api/v1/evaluations")]
 [Authorize]
+[RequireModule("meal")]
 public class EvaluationsController : ControllerBase
 {
     private readonly ISender _sender;

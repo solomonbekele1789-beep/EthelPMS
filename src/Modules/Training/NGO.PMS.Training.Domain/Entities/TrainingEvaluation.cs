@@ -7,6 +7,7 @@ namespace NGO.PMS.Training.Domain.Entities;
 /// </summary>
 public class TrainingEvaluation : AuditableEntity
 {
+    public Guid OrganizationId { get; private set; }
     public Guid TrainingSessionId { get; private set; }
     public Guid? EvaluatedBy { get; private set; }
     public decimal OverallRating { get; private set; }
@@ -15,6 +16,7 @@ public class TrainingEvaluation : AuditableEntity
     public DateTime EvaluationDate { get; private set; }
 
     public static TrainingEvaluation Create(
+        Guid organizationId,
         Guid trainingSessionId, decimal overallRating, DateTime evaluationDate,
         Guid? evaluatedBy = null, string? feedback = null,
         string? recommendations = null)
@@ -24,6 +26,7 @@ public class TrainingEvaluation : AuditableEntity
 
         return new TrainingEvaluation
         {
+            OrganizationId = organizationId,
             TrainingSessionId = trainingSessionId,
             OverallRating = overallRating,
             EvaluationDate = evaluationDate,

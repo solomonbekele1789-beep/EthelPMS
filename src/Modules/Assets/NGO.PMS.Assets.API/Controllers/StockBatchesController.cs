@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.Assets.Application.Commands.StockBatches.CreateStockBatch;
 using NGO.PMS.Assets.Application.Queries.ListStockBatches;
 
@@ -9,6 +10,7 @@ namespace NGO.PMS.Assets.API.Controllers;
 [ApiController]
 [Route("api/v1/assets/stock-batches")]
 [Authorize]
+[RequireModule("assets")]
 public class StockBatchesController : ControllerBase
 {
     private readonly IMediator _mediator;

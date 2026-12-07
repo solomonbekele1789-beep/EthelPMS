@@ -8,6 +8,7 @@ namespace NGO.PMS.Training.Domain.Entities;
 /// </summary>
 public class TrainingProgram : AuditableEntity, ISoftDeletable
 {
+    public Guid OrganizationId { get; private set; }
     public string Title { get; private set; } = string.Empty;
     public string? Description { get; private set; }
     public TrainingCategory Category { get; private set; }
@@ -24,6 +25,7 @@ public class TrainingProgram : AuditableEntity, ISoftDeletable
     public ICollection<TrainingSession> Sessions { get; private set; } = [];
 
     public static TrainingProgram Create(
+        Guid organizationId,
         string title, TrainingCategory category, Guid projectId,
         int totalSessions, string? description = null)
     {
@@ -32,6 +34,7 @@ public class TrainingProgram : AuditableEntity, ISoftDeletable
 
         return new TrainingProgram
         {
+            OrganizationId = organizationId,
             Title = title.Trim(),
             Description = description?.Trim(),
             Category = category,

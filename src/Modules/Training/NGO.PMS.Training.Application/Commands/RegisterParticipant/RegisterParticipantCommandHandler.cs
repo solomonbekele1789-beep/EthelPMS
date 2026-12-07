@@ -16,6 +16,7 @@ public class RegisterParticipantCommandHandler : IRequestHandler<RegisterPartici
     public async Task<Guid> Handle(RegisterParticipantCommand request, CancellationToken ct)
     {
         var participant = TrainingParticipant.Create(
+            _currentUser.OrganizationId,
             request.TrainingSessionId, request.FullName, request.ParticipantId);
 
         _db.TrainingParticipants.Add(participant);

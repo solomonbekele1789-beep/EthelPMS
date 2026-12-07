@@ -11,6 +11,7 @@ namespace NGO.PMS.Assets.API.Controllers;
 [ApiController]
 [Route("api/v1/asset-maintenance")]
 [Authorize]
+[RequireModule("assets")]
 public class MaintenanceController : ControllerBase
 {
     private readonly ISender _sender;

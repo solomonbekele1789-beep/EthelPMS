@@ -7,6 +7,7 @@ namespace NGO.PMS.Training.Domain.Entities;
 /// </summary>
 public class Trainer : AuditableEntity
 {
+    public Guid OrganizationId { get; private set; }
     public string FullName { get; private set; } = string.Empty;
     public string? Email { get; private set; }
     public string? Phone { get; private set; }
@@ -16,6 +17,7 @@ public class Trainer : AuditableEntity
     public bool IsActive { get; private set; } = true;
 
     public static Trainer Create(
+        Guid organizationId,
         string fullName, bool isInternal,
         string? email = null, string? phone = null,
         string? specialization = null, string? organization = null)
@@ -25,6 +27,7 @@ public class Trainer : AuditableEntity
 
         return new Trainer
         {
+            OrganizationId = organizationId,
             FullName = fullName.Trim(),
             IsInternal = isInternal,
             Email = email?.Trim(),

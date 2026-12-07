@@ -63,10 +63,9 @@ public abstract class MultiTenantDbContext : DbContext
             {
                 var tenantProp = Expression.Property(parameter, tenantPropName);
                 var currentOrgExpr = Expression.Property(Expression.Constant(this), nameof(CurrentOrganizationId));
-                var emptyGuid = Expression.Constant(Guid.Empty);
-                var tenantCondition = Expression.OrElse(
-                    Expression.Equal(currentOrgExpr, emptyGuid),
-                    Expression.Equal(tenantProp, currentOrgExpr));
+                // Fail-closed: when OrganizationId is empty (unauthenticated/background), return no rows.
+                // IgnoreQueryFilters() must be used explicitly for seeder/admin queries.
+                var tenantCondition = Expression.Equal(tenantProp, currentOrgExpr);
 
                 combined = combined is null ? tenantCondition : Expression.AndAlso(combined, tenantCondition);
             }

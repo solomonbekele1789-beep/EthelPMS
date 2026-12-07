@@ -11,6 +11,7 @@ namespace NGO.PMS.Settings.API.Controllers;
 [ApiController]
 [Route("api/v1/org-settings")]
 [Authorize]
+[RequireModule("settings")]
 public class OrgSettingsController : ControllerBase
 {
     private readonly ISender _sender;

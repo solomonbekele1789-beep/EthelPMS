@@ -13,6 +13,7 @@ namespace NGO.PMS.Chat.API.Controllers;
 [ApiController]
 [Route("api/v1/chat-rooms")]
 [Authorize]
+[RequireModule("chat")]
 public class ChatRoomsController : ControllerBase
 {
     private readonly ISender _sender;

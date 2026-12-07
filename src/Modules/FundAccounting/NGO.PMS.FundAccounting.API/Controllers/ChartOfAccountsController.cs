@@ -14,6 +14,7 @@ namespace NGO.PMS.FundAccounting.API.Controllers;
 [ApiController]
 [Route("api/v1/chart-of-accounts")]
 [Authorize]
+[RequireModule("fundaccounting")]
 public class ChartOfAccountsController : ControllerBase
 {
     private readonly ISender _sender;

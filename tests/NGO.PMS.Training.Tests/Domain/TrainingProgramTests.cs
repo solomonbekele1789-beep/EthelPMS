@@ -7,10 +7,12 @@ namespace NGO.PMS.Training.Tests.Domain;
 public class TrainingProgramTests
 {
     private readonly Guid _projectId = Guid.NewGuid();
+    private readonly Guid _orgId = Guid.NewGuid();
 
     private TrainingProgram CreateDefaultProgram()
     {
         return TrainingProgram.Create(
+            _orgId,
             "Community Health Training",
             TrainingCategory.Health,
             _projectId,
@@ -22,6 +24,7 @@ public class TrainingProgramTests
     public void Create_ValidInput_ReturnsProgram()
     {
         var program = TrainingProgram.Create(
+            _orgId,
             "Financial Literacy Workshop",
             TrainingCategory.Financial,
             _projectId,

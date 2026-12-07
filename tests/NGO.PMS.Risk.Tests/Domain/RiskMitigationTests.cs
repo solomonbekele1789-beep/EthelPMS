@@ -8,6 +8,7 @@ namespace NGO.PMS.Risk.Tests.Domain;
 public class RiskMitigationTests
 {
     private readonly Guid _riskId = Guid.NewGuid();
+    private readonly Guid _orgId = Guid.NewGuid();
 
     [Fact]
     public void Create_ValidInput_ReturnsMitigation()
@@ -15,6 +16,7 @@ public class RiskMitigationTests
         var plannedDate = DateTime.UtcNow.AddDays(14);
 
         var mitigation = RiskMitigation.Create(
+            _orgId,
             _riskId,
             "Hire additional security staff",
             plannedDate,
@@ -34,6 +36,7 @@ public class RiskMitigationTests
     public void Start_SetsInProgressStatus()
     {
         var mitigation = RiskMitigation.Create(
+            _orgId,
             _riskId,
             "Conduct training",
             DateTime.UtcNow.AddDays(7));
@@ -47,6 +50,7 @@ public class RiskMitigationTests
     public void Complete_RaisesEvent()
     {
         var mitigation = RiskMitigation.Create(
+            _orgId,
             _riskId,
             "Install fire suppression system",
             DateTime.UtcNow.AddDays(30));
@@ -68,6 +72,7 @@ public class RiskMitigationTests
     public void MarkOverdue_SetsOverdueStatus()
     {
         var mitigation = RiskMitigation.Create(
+            _orgId,
             _riskId,
             "Procure backup generators",
             DateTime.UtcNow.AddDays(-5));

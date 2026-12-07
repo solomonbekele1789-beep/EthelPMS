@@ -9,6 +9,7 @@ namespace NGO.PMS.Procurement.API.Controllers;
 [ApiController]
 [Route("api/v1/payment-requests")]
 [Authorize]
+[RequireModule("procurement")]
 public class PaymentsController : ControllerBase
 {
     private readonly ISender _sender;

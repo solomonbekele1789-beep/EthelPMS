@@ -14,6 +14,7 @@ namespace NGO.PMS.Partnerships.API.Controllers;
 [ApiController]
 [Route("api/v1/partner-reports")]
 [Authorize]
+[RequireModule("partnerships")]
 public class PartnerReportsController : ControllerBase
 {
     private readonly ISender _sender;

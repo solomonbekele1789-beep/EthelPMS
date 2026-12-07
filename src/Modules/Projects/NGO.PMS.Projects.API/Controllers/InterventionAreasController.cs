@@ -14,6 +14,7 @@ namespace NGO.PMS.Projects.API.Controllers;
 [ApiController]
 [Route("api/v1/intervention-areas")]
 [Authorize]
+[RequireModule("projects")]
 public class InterventionAreasController : ControllerBase
 {
     private readonly ISender _sender;

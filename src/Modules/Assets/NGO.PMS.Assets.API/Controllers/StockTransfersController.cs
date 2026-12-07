@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.Assets.Application.Commands.StockTransfers.CreateStockTransfer;
 
 namespace NGO.PMS.Assets.API.Controllers;
@@ -8,6 +9,7 @@ namespace NGO.PMS.Assets.API.Controllers;
 [ApiController]
 [Route("api/v1/assets/transfers")]
 [Authorize]
+[RequireModule("assets")]
 public class StockTransfersController : ControllerBase
 {
     private readonly IMediator _mediator;

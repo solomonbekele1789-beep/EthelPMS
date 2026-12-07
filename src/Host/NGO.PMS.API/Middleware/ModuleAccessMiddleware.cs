@@ -1,3 +1,4 @@
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.SharedKernel.MultiTenancy;
 
 namespace NGO.PMS.API.Middleware;
@@ -5,9 +6,15 @@ namespace NGO.PMS.API.Middleware;
 /// <summary>
 /// Checks whether the current tenant has access to the requested module.
 /// Returns 403 MODULE_DISABLED if the module is not enabled for the tenant's subscription.
+///
+/// Resolution order:
+///   1. [RequireModule("name")] attribute on the matched endpoint (explicit, authoritative)
+///   2. RouteToModule path-prefix dictionary (legacy fallback for unannotated controllers)
 /// </summary>
 public sealed class ModuleAccessMiddleware(RequestDelegate next)
 {
+    // Legacy fallback: maps the 4th URL segment to a module name.
+    // Prefer [RequireModule] on controllers instead of adding new entries here.
     internal static readonly Dictionary<string, string> RouteToModule = new(StringComparer.OrdinalIgnoreCase)
     {
         ["projects"] = "projects",
@@ -59,41 +66,46 @@ public sealed class ModuleAccessMiddleware(RequestDelegate next)
 
     public async Task InvokeAsync(HttpContext context)
     {
-        var path = context.Request.Path.Value?.ToLowerInvariant() ?? string.Empty;
+        var moduleName = ResolveModuleName(context);
 
-        if (path.StartsWith("/api/v1/") &&
-            !path.StartsWith("/api/v1/auth") &&
-            !path.StartsWith("/api/v1/platform") &&
-            !path.StartsWith("/api/v1/users") &&
-            !path.StartsWith("/api/v1/roles") &&
-            !path.StartsWith("/api/v1/offices") &&
-            !path.StartsWith("/api/v1/organizations") &&
-            !path.StartsWith("/api/v1/locations"))
+        if (moduleName is not null)
         {
-            var segment = path.Split('/').ElementAtOrDefault(3);
+            var tenantAccessor = context.RequestServices.GetService<ITenantContextAccessor>();
+            var tenant = tenantAccessor?.CurrentTenant;
 
-            if (segment is not null && RouteToModule.TryGetValue(segment, out var moduleName))
+            if (tenant is not null &&
+                !tenant.EnabledModules.Contains(moduleName, StringComparer.OrdinalIgnoreCase))
             {
-                var tenantAccessor = context.RequestServices.GetService<ITenantContextAccessor>();
-                var tenant = tenantAccessor?.CurrentTenant;
-
-                if (tenant is not null &&
-                    !tenant.EnabledModules.Contains(moduleName, StringComparer.OrdinalIgnoreCase))
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsJsonAsync(new
                 {
-                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    context.Response.ContentType = "application/json";
-                    await context.Response.WriteAsJsonAsync(new
-                    {
-                        success = false,
-                        code = "MODULE_DISABLED",
-                        message = $"Module '{moduleName}' is not enabled for this organization.",
-                        errors = new[] { $"Module '{moduleName}' is not enabled for this organization." }
-                    });
-                    return;
-                }
+                    success = false,
+                    code = "MODULE_DISABLED",
+                    message = $"Module '{moduleName}' is not enabled for this organization.",
+                    errors = new[] { $"Module '{moduleName}' is not enabled for this organization." }
+                });
+                return;
             }
         }
 
         await next(context);
+    }
+
+    private static string? ResolveModuleName(HttpContext context)
+    {
+        // 1. Explicit attribute wins — no URL parsing needed
+        var endpoint = context.GetEndpoint();
+        var attribute = endpoint?.Metadata.GetMetadata<RequireModuleAttribute>();
+        if (attribute is not null)
+            return attribute.ModuleName;
+
+        // 2. Legacy fallback: infer from URL segment
+        var path = context.Request.Path.Value?.ToLowerInvariant() ?? string.Empty;
+        if (!path.StartsWith("/api/v1/"))
+            return null;
+
+        var segment = path.Split('/').ElementAtOrDefault(3);
+        return segment is not null && RouteToModule.TryGetValue(segment, out var name) ? name : null;
     }
 }

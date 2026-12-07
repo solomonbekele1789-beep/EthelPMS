@@ -13,6 +13,7 @@ namespace NGO.PMS.ImportExport.API.Controllers;
 [ApiController]
 [Route("api/v1/import-templates")]
 [Authorize]
+[RequireModule("importexport")]
 public class ImportTemplatesController : ControllerBase
 {
     private readonly ISender _sender;

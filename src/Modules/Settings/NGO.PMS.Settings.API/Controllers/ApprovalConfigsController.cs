@@ -11,6 +11,7 @@ namespace NGO.PMS.Settings.API.Controllers;
 [ApiController]
 [Route("api/v1/approval-configs")]
 [Authorize]
+[RequireModule("settings")]
 public class ApprovalConfigsController : ControllerBase
 {
     private readonly ISender _sender;

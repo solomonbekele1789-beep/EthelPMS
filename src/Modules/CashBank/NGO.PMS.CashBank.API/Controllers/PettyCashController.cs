@@ -10,6 +10,7 @@ namespace NGO.PMS.CashBank.API.Controllers;
 [ApiController]
 [Route("api/v1/cash-bank/petty-cash")]
 [Authorize]
+[RequireModule("cashbank")]
 public class PettyCashController : ControllerBase
 {
     private readonly ISender _sender;

@@ -10,6 +10,7 @@ namespace NGO.PMS.ImportExport.API.Controllers;
 [ApiController]
 [Route("api/v1/export-jobs")]
 [Authorize]
+[RequireModule("importexport")]
 public class ExportJobsController : ControllerBase
 {
     private readonly ISender _sender;

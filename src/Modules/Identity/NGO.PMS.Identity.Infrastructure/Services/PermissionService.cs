@@ -77,11 +77,7 @@ public class PermissionService : IPermissionService
         return roles;
     }
 
-    /// <summary>
-    /// Explicitly removes the permission and role cache entries for the given user.
-    /// Call when a user's roles or permissions are changed.
-    /// </summary>
-    public void InvalidateUserCache(Guid userId)
+    public void InvalidateCacheForUser(Guid userId)
     {
         _cache.Remove(PermissionCacheKey(userId));
         _cache.Remove(RolesCacheKey(userId));

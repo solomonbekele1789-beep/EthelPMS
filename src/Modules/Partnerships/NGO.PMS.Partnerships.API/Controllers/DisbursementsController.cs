@@ -13,6 +13,7 @@ namespace NGO.PMS.Partnerships.API.Controllers;
 [ApiController]
 [Route("api/v1/disbursements")]
 [Authorize]
+[RequireModule("partnerships")]
 public class DisbursementsController : ControllerBase
 {
     private readonly ISender _sender;

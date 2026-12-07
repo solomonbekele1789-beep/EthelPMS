@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.Assets.Application.Commands.Warehouses.CreateWarehouse;
 using NGO.PMS.Assets.Application.Queries.ListWarehouses;
 
@@ -9,6 +10,7 @@ namespace NGO.PMS.Assets.API.Controllers;
 [ApiController]
 [Route("api/v1/assets/warehouses")]
 [Authorize]
+[RequireModule("assets")]
 public class WarehousesController : ControllerBase
 {
     private readonly IMediator _mediator;

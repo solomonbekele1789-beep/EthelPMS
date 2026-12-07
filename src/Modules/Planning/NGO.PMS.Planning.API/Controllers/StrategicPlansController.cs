@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.Planning.Application.Commands;
 
 namespace NGO.PMS.Planning.API.Controllers;
@@ -8,6 +9,7 @@ namespace NGO.PMS.Planning.API.Controllers;
 [ApiController]
 [Route("api/v1/planning/strategic-plans")]
 [Authorize]
+[RequireModule("planning")]
 public class StrategicPlansController : ControllerBase
 {
     private readonly IMediator _mediator;

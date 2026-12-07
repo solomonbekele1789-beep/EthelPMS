@@ -10,6 +10,7 @@ namespace NGO.PMS.Training.API.Controllers;
 [ApiController]
 [Route("api/v1/trainers")]
 [Authorize]
+[RequireModule("training")]
 public class TrainersController : ControllerBase
 {
     private readonly ISender _sender;

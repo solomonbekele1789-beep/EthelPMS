@@ -1,3 +1,4 @@
+using System.Net;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using Microsoft.Extensions.Configuration;
@@ -22,9 +23,10 @@ public class EmailService : IEmailService
     {
         var baseUrl = _config["App:FrontendUrl"] ?? "http://localhost:4200";
         var link = $"{baseUrl}/auth/setup-password?token={Uri.EscapeDataString(token)}";
+        var safeName = WebUtility.HtmlEncode(firstName);
         var subject = "Welcome to EthelPMS — Set Up Your Password";
         var body = $"""
-            <h2>Welcome, {firstName}!</h2>
+            <h2>Welcome, {safeName}!</h2>
             <p>You've been invited to EthelPMS. Click below to set your password:</p>
             <a href="{link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">
                 Set Up Password
@@ -38,9 +40,10 @@ public class EmailService : IEmailService
     {
         var baseUrl = _config["App:FrontendUrl"] ?? "http://localhost:4200";
         var link = $"{baseUrl}/auth/reset-password?token={Uri.EscapeDataString(token)}";
+        var safeName = WebUtility.HtmlEncode(firstName);
         var subject = "EthelPMS — Reset Your Password";
         var body = $"""
-            <h2>Hi {firstName},</h2>
+            <h2>Hi {safeName},</h2>
             <p>We received a request to reset your password. Click below to proceed:</p>
             <a href="{link}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">
                 Reset Password
@@ -53,10 +56,12 @@ public class EmailService : IEmailService
     public async Task SendWelcomeEmailAsync(string email, string firstName, string organizationName, CancellationToken ct = default)
     {
         var baseUrl = _config["App:FrontendUrl"] ?? "http://localhost:4200";
-        var subject = $"Welcome to {organizationName} on EthelPMS";
+        var safeName = WebUtility.HtmlEncode(firstName);
+        var safeOrg = WebUtility.HtmlEncode(organizationName);
+        var subject = $"Welcome to {safeOrg} on EthelPMS";
         var body = $"""
-            <h2>Welcome, {firstName}!</h2>
-            <p>Your account is now active on <strong>{organizationName}</strong>.</p>
+            <h2>Welcome, {safeName}!</h2>
+            <p>Your account is now active on <strong>{safeOrg}</strong>.</p>
             <a href="{baseUrl}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:white;text-decoration:none;border-radius:6px;">
                 Go to EthelPMS
             </a>
@@ -70,8 +75,10 @@ public class EmailService : IEmailService
         var smtpPort = _config["EmailSettings:SmtpPort"];
         var username = _config["EmailSettings:Username"];
         var password = _config["EmailSettings:Password"];
-        var fromEmail = _config["EmailSettings:FromEmail"] ?? "noreply@ethelpms.com";
-        var fromName = _config["EmailSettings:FromName"] ?? "EthelPMS";
+        // Keys aligned with appsettings.json which defines SenderEmail / SenderName
+        var fromEmail = _config["EmailSettings:SenderEmail"] ?? "noreply@ethelpms.com";
+        var fromName = _config["EmailSettings:SenderName"] ?? "EthelPMS";
+        var useSsl = string.Equals(_config["EmailSettings:UseSsl"], "true", StringComparison.OrdinalIgnoreCase);
 
         if (string.IsNullOrEmpty(smtpHost))
         {
@@ -86,7 +93,8 @@ public class EmailService : IEmailService
         message.Body = new TextPart("html") { Text = htmlBody };
 
         using var smtp = new SmtpClient();
-        await smtp.ConnectAsync(smtpHost, int.Parse(smtpPort ?? "587"), SecureSocketOptions.StartTls, ct);
+        var socketOptions = useSsl ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTlsWhenAvailable;
+        await smtp.ConnectAsync(smtpHost, int.Parse(smtpPort ?? "587"), socketOptions, ct);
 
         if (!string.IsNullOrEmpty(username))
             await smtp.AuthenticateAsync(username, password, ct);

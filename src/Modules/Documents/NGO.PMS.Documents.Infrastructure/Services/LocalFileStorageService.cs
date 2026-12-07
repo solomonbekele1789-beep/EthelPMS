@@ -18,8 +18,11 @@ public sealed class LocalFileStorageService : IFileStorageService
 
     public async Task<string> UploadAsync(Stream stream, string fileName, string contentType, CancellationToken ct)
     {
-        var uniqueName = $"{Guid.NewGuid():N}_{fileName}";
-        var filePath = Path.Combine(_basePath, uniqueName);
+        // Strip directory components to prevent path traversal via caller-supplied filename
+        var safeName = Path.GetFileName(fileName);
+        var uniqueName = $"{Guid.NewGuid():N}_{safeName}";
+        var filePath = Path.GetFullPath(Path.Combine(_basePath, uniqueName));
+        EnsureWithinBase(filePath);
         await using var fileStream = File.Create(filePath);
         await stream.CopyToAsync(fileStream, ct);
         return $"local://{uniqueName}";
@@ -28,12 +31,24 @@ public sealed class LocalFileStorageService : IFileStorageService
     public Task<Stream> DownloadAsync(string storageUrl, CancellationToken ct)
     {
         var fileName = storageUrl.Replace("local://", string.Empty);
-        var filePath = Path.Combine(_basePath, fileName);
+        var filePath = Path.GetFullPath(Path.Combine(_basePath, fileName));
+        EnsureWithinBase(filePath);
 
         if (!File.Exists(filePath))
             throw new FileNotFoundException($"File not found: {fileName}");
 
         Stream stream = File.OpenRead(filePath);
         return Task.FromResult(stream);
+    }
+
+    private void EnsureWithinBase(string resolvedPath)
+    {
+        // Normalize the base path once for comparison
+        var normalizedBase = Path.GetFullPath(_basePath);
+        if (!resolvedPath.StartsWith(normalizedBase + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            && !resolvedPath.Equals(normalizedBase, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UnauthorizedAccessException("Access to the requested path is not permitted.");
+        }
     }
 }

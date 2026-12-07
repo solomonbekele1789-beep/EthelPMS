@@ -553,6 +553,7 @@ if (app.Environment.IsDevelopment())
 app.UseCors("default");
 app.UseRateLimiter();
 app.UseAuthentication();
+app.UseAntiforgery();
 app.UseMiddleware<TenantResolutionMiddleware>();   // Resolves tenant from JWT claim + DB
 app.UseMiddleware<TenantContextMiddleware>();      // Sets PostgreSQL RLS session variable
 app.UseMiddleware<ModuleAccessMiddleware>();       // Checks tenant module access before authorization

@@ -11,6 +11,7 @@ namespace NGO.PMS.Projects.API.Controllers;
 [ApiController]
 [Route("api/v1/projects/{projectId:guid}/indicators")]
 [Authorize]
+[RequireModule("projects")]
 public class IndicatorsController : ControllerBase
 {
     private readonly ISender _sender;

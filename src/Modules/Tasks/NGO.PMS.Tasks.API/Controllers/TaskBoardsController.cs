@@ -10,6 +10,7 @@ namespace NGO.PMS.Tasks.API.Controllers;
 [ApiController]
 [Route("api/v1/task-boards")]
 [Authorize]
+[RequireModule("tasks")]
 public class TaskBoardsController : ControllerBase
 {
     private readonly ISender _sender;

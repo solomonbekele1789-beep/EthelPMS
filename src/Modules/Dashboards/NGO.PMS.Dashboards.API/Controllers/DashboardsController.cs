@@ -13,6 +13,7 @@ namespace NGO.PMS.Dashboards.API.Controllers;
 [ApiController]
 [Route("api/v1/dashboards")]
 [Authorize]
+[RequireModule("dashboards")]
 public class DashboardsController : ControllerBase
 {
     private readonly ISender _sender;

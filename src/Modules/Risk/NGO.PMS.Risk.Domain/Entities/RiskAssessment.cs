@@ -5,6 +5,7 @@ namespace NGO.PMS.Risk.Domain.Entities;
 
 public class RiskAssessment : AuditableEntity
 {
+    public Guid OrganizationId { get; private set; }
     public Guid RiskId { get; private set; }
     public Likelihood Likelihood { get; private set; }
     public Impact Impact { get; private set; }
@@ -20,6 +21,7 @@ public class RiskAssessment : AuditableEntity
     private RiskAssessment() { }
 
     public static RiskAssessment Create(
+        Guid organizationId,
         Guid riskId,
         Likelihood likelihood,
         Impact impact,
@@ -29,6 +31,7 @@ public class RiskAssessment : AuditableEntity
     {
         var assessment = new RiskAssessment
         {
+            OrganizationId = organizationId,
             RiskId = riskId,
             Likelihood = likelihood,
             Impact = impact,

@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.Feedback.Application.Commands.CreateFeedbackCategory;
 using NGO.PMS.Feedback.Application.Commands.UpdateFeedbackCategory;
 using NGO.PMS.Feedback.Application.Queries.ListFeedbackCategories;
@@ -10,6 +11,7 @@ namespace NGO.PMS.Feedback.API.Controllers;
 [ApiController]
 [Route("api/v1/feedback-categories")]
 [Authorize]
+[RequireModule("feedback")]
 public class FeedbackCategoriesController : ControllerBase
 {
     private readonly ISender _sender;

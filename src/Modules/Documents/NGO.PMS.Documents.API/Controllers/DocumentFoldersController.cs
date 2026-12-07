@@ -12,6 +12,7 @@ namespace NGO.PMS.Documents.API.Controllers;
 [ApiController]
 [Route("api/v1/document-folders")]
 [Authorize]
+[RequireModule("documents")]
 public class DocumentFoldersController : ControllerBase
 {
     private readonly ISender _sender;

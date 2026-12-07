@@ -9,6 +9,7 @@ namespace NGO.PMS.Projects.API.Controllers;
 [ApiController]
 [Route("api/v1/projects/{projectId:guid}/logframe")]
 [Authorize]
+[RequireModule("projects")]
 public class LogframeController : ControllerBase
 {
     private readonly ISender _sender;

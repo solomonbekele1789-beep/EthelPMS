@@ -81,6 +81,7 @@ public class TenantProvisioningService : ITenantProvisioningService
         }, ct);
 
         Guid orgAdminRoleId = Guid.NewGuid();
+        string? adminSetupToken = null;
         await ExecuteStep(tenantId, "CreateDefaultRoles", async () =>
         {
             await using var conn = new NpgsqlConnection(ConnectionString);
@@ -101,13 +102,16 @@ public class TenantProvisioningService : ITenantProvisioningService
                 """,
                 new { RoleId = orgAdminRoleId, OrgId = tenantId });
 
-            // Assign all non-platform permissions to Organization Admin
+            // Assign all non-platform, non-global-system permissions to Organization Admin.
+            // Explicitly exclude platform.* and settings.system.manage — those are
+            // SuperAdmin-only and must never be reachable by any tenant-scoped role.
             await conn.ExecuteAsync(
                 """
                 INSERT INTO identity.role_permissions (role_id, permission_id)
                 SELECT @RoleId, p.id
                 FROM identity.permissions p
                 WHERE p.code NOT LIKE 'platform.%'
+                  AND p.code != 'settings.system.manage'
                 ON CONFLICT DO NOTHING
                 """,
                 new { RoleId = orgAdminRoleId });
@@ -146,6 +150,8 @@ public class TenantProvisioningService : ITenantProvisioningService
                     VALUES (@Id, @UserId, @TokenHash, 'password_setup', NOW(), NOW() + INTERVAL '24 hours')
                     """,
                     new { Id = Guid.NewGuid(), UserId = adminUserId, TokenHash = setupHash });
+                // Capture the plaintext token so the event consumer (Identity module) can email it.
+                adminSetupToken = setupToken;
             }
         }, ct);
 
@@ -175,7 +181,7 @@ public class TenantProvisioningService : ITenantProvisioningService
         await _db.SaveChangesAsync(ct);
 
         await _publisher.Publish(new TenantProvisionedIntegrationEvent(
-            tenant.Id, tenant.Slug, tenant.Name, tenant.AdminEmail)
+            tenant.Id, tenant.Slug, tenant.Name, tenant.AdminEmail, adminSetupToken)
         {
             OrganizationId = tenant.Id
         }, ct);

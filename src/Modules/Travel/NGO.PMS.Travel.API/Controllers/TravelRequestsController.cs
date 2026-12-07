@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.Travel.Application.DTOs;
 using NGO.PMS.Travel.Application.Features.TravelRequests.Commands;
 using NGO.PMS.Travel.Application.Features.TravelRequests.Queries;
@@ -11,6 +12,7 @@ namespace NGO.PMS.Travel.API.Controllers;
 [ApiController]
 [Route("api/v1/travel/requests")]
 [Authorize]
+[RequireModule("travel")]
 public class TravelRequestsController : ControllerBase
 {
     private readonly IMediator _mediator;

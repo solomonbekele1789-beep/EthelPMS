@@ -10,6 +10,7 @@ namespace NGO.PMS.Planning.API.Controllers;
 [ApiController]
 [Route("api/v1/planning/config")]
 [Authorize]
+[RequireModule("planning")]
 public class PlanningConfigController : ControllerBase
 {
     private readonly ISender _sender;

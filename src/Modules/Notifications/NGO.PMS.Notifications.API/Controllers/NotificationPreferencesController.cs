@@ -10,6 +10,7 @@ namespace NGO.PMS.Notifications.API.Controllers;
 [ApiController]
 [Route("api/v1/notification-preferences")]
 [Authorize]
+[RequireModule("notifications")]
 public class NotificationPreferencesController : ControllerBase
 {
     private readonly ISender _sender;

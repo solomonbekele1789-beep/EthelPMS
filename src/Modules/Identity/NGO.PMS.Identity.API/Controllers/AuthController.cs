@@ -19,7 +19,9 @@ namespace NGO.PMS.Identity.API.Controllers;
 public class AuthController : ControllerBase
 {
     private const string AccessTokenCookie = "__Host-access-token";
-    private const string RefreshTokenCookie = "__Host-refresh-token";
+    // __Host- requires Path="/", which would expose the refresh token to all routes.
+    // __Secure- only requires Secure=true, so we can keep the path scoped to /api/v1/auth.
+    private const string RefreshTokenCookie = "__Secure-refresh-token";
 
     private readonly ISender _mediator;
     private readonly IAntiforgery _antiforgery;

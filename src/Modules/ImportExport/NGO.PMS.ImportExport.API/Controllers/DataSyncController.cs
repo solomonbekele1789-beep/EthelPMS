@@ -13,6 +13,7 @@ namespace NGO.PMS.ImportExport.API.Controllers;
 [ApiController]
 [Route("api/v1/data-sync")]
 [Authorize]
+[RequireModule("importexport")]
 public class DataSyncController : ControllerBase
 {
     private readonly ISender _sender;

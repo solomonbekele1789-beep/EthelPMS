@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.Governance.Application.Commands;
 
 namespace NGO.PMS.Governance.API.Controllers;
@@ -8,6 +9,7 @@ namespace NGO.PMS.Governance.API.Controllers;
 [ApiController]
 [Route("api/v1/governance/meetings/{meetingId:guid}/action-items")]
 [Authorize]
+[RequireModule("governance")]
 public class ActionItemsController : ControllerBase
 {
     private readonly IMediator _mediator;

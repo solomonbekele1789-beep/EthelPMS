@@ -11,6 +11,7 @@ public class TrainingMaterialConfiguration : IEntityTypeConfiguration<TrainingMa
         builder.ToTable("training_materials");
         builder.HasKey(e => e.Id);
 
+        builder.Property(e => e.OrganizationId).IsRequired();
         builder.Property(e => e.TrainingProgramId).IsRequired();
         builder.Property(e => e.Title).IsRequired().HasMaxLength(200);
         builder.Property(e => e.Description).HasMaxLength(2000);

@@ -14,6 +14,7 @@ namespace NGO.PMS.FundAccounting.API.Controllers;
 [ApiController]
 [Route("api/v1/fund-codes")]
 [Authorize]
+[RequireModule("fundaccounting")]
 public class FundCodesController : ControllerBase
 {
     private readonly ISender _sender;

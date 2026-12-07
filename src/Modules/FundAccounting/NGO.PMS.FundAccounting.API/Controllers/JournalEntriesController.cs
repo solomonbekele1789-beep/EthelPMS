@@ -12,6 +12,7 @@ namespace NGO.PMS.FundAccounting.API.Controllers;
 [ApiController]
 [Route("api/v1/journal-entries")]
 [Authorize]
+[RequireModule("fundaccounting")]
 public class JournalEntriesController : ControllerBase
 {
     private readonly ISender _sender;

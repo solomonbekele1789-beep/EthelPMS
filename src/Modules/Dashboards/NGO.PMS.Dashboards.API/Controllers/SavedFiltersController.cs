@@ -11,6 +11,7 @@ namespace NGO.PMS.Dashboards.API.Controllers;
 [ApiController]
 [Route("api/v1/saved-filters")]
 [Authorize]
+[RequireModule("dashboards")]
 public class SavedFiltersController : ControllerBase
 {
     private readonly ISender _sender;

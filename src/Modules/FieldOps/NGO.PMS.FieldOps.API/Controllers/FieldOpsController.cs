@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.FieldOps.Application.Commands;
 
 namespace NGO.PMS.FieldOps.API.Controllers;
@@ -8,6 +9,7 @@ namespace NGO.PMS.FieldOps.API.Controllers;
 [ApiController]
 [Route("api/v1/field-ops")]
 [Authorize]
+[RequireModule("fieldops")]
 public class FieldOpsController : ControllerBase
 {
     private readonly IMediator _mediator;

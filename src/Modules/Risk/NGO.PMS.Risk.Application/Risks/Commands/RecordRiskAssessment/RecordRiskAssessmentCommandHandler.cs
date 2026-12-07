@@ -27,6 +27,7 @@ public class RecordRiskAssessmentCommandHandler : IRequestHandler<RecordRiskAsse
             throw new NotFoundException("Risk", request.RiskId);
 
         var assessment = RiskAssessment.Create(
+            _currentUser.OrganizationId,
             request.RiskId,
             request.Likelihood,
             request.Impact,

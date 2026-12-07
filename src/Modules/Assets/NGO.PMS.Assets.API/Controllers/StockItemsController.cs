@@ -11,6 +11,7 @@ namespace NGO.PMS.Assets.API.Controllers;
 [ApiController]
 [Route("api/v1/stock-items")]
 [Authorize]
+[RequireModule("assets")]
 public class StockItemsController : ControllerBase
 {
     private readonly ISender _sender;

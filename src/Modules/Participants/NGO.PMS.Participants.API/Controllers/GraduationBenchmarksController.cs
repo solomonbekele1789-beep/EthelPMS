@@ -11,6 +11,7 @@ namespace NGO.PMS.Participants.API.Controllers;
 [ApiController]
 [Route("api/v1/graduation-criteria")]
 [Authorize]
+[RequireModule("participants")]
 public class GraduationBenchmarksController : ControllerBase
 {
     private readonly ISender _sender;

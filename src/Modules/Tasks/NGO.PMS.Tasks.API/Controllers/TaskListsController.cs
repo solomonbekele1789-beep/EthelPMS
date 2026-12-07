@@ -9,6 +9,7 @@ namespace NGO.PMS.Tasks.API.Controllers;
 [ApiController]
 [Route("api/v1/task-lists")]
 [Authorize]
+[RequireModule("tasks")]
 public class TaskListsController : ControllerBase
 {
     private readonly ISender _sender;

@@ -16,6 +16,7 @@ namespace NGO.PMS.Partnerships.API.Controllers;
 [ApiController]
 [Route("api/v1/sub-grantees")]
 [Authorize]
+[RequireModule("partnerships")]
 public class SubGranteesController : ControllerBase
 {
     private readonly ISender _sender;
