@@ -12,8 +12,9 @@ public class RevokeAccessKeyCommandHandler : IRequestHandler<RevokeAccessKeyComm
 
     public async Task Handle(RevokeAccessKeyCommand request, CancellationToken cancellationToken)
     {
+        // Include TenantId in the lookup to prevent IDOR cross-tenant revocation
         var key = await _db.AccessKeys
-            .FirstOrDefaultAsync(k => k.Id == request.KeyId, cancellationToken)
+            .FirstOrDefaultAsync(k => k.Id == request.KeyId && k.TenantId == request.TenantId, cancellationToken)
             ?? throw new NotFoundException("AccessKey", request.KeyId);
 
         key.Revoke();

@@ -11,4 +11,7 @@ public interface IPermissionService
     Task<IReadOnlyList<string>> GetUserRolesAsync(Guid userId, CancellationToken ct = default);
     Task<bool> EvaluateAttributeRulesAsync(Guid userId, string permissionCode,
         Dictionary<string, object> context, CancellationToken ct = default);
+
+    /// <summary>Removes cached permissions/roles for the given user. Call when roles are changed or user is deactivated.</summary>
+    void InvalidateCacheForUser(Guid userId);
 }

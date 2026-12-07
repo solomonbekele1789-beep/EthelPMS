@@ -34,7 +34,7 @@ public class AccessKeysController : ControllerBase
     [HttpDelete("{keyId:guid}")]
     public async Task<IActionResult> Revoke(Guid tenantId, Guid keyId, CancellationToken ct)
     {
-        await _mediator.Send(new RevokeAccessKeyCommand(keyId), ct);
+        await _mediator.Send(new RevokeAccessKeyCommand(tenantId, keyId), ct);
         return NoContent();
     }
 }
