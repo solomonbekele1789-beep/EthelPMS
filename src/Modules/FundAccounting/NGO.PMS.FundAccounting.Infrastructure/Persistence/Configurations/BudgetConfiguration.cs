@@ -31,6 +31,9 @@ public class BudgetConfiguration : IEntityTypeConfiguration<Budget>
             .HasForeignKey(r => r.BudgetId)
             .OnDelete(DeleteBehavior.Cascade);
 
+        // PostgreSQL xmin system column — optimistic concurrency for approve/reject races.
+        builder.Property<uint>("xmin").HasColumnType("xid").IsRowVersion();
+
         // Indexes
         builder.HasIndex(e => new { e.OrganizationId, e.ProjectId, e.FiscalYear })
             .HasDatabaseName("ix_budgets_org_project_year");

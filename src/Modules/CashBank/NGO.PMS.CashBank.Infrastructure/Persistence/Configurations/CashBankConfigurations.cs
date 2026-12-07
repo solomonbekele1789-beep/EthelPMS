@@ -19,6 +19,8 @@ public sealed class BankAccountConfiguration : IEntityTypeConfiguration<BankAcco
         builder.Property(x => x.OpeningBalance).HasPrecision(18, 2);
         builder.Property(x => x.CurrentBalance).HasPrecision(18, 2);
         builder.HasIndex(x => new { x.OrganizationId, x.AccountCode }).IsUnique();
+        // xmin for optimistic concurrency on balance updates
+        builder.Property<uint>("xmin").HasColumnType("xid").IsRowVersion();
     }
 }
 

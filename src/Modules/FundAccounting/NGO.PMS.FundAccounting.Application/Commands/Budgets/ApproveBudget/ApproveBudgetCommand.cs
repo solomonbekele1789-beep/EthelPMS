@@ -33,6 +33,12 @@ public sealed class ApproveBudgetCommandHandler
                 cancellationToken)
             ?? throw new NotFoundException(nameof(Domain.Entities.Budget), request.BudgetId);
 
+        // SoD: the user who created/submitted a budget cannot be the same user who approves it.
+        if (budget.CreatedBy == _currentUser.UserId.ToString())
+            throw new ConflictException(
+                "Segregation of duties: the author of a budget cannot approve it.",
+                "SOD_VIOLATION");
+
         budget.Approve(_currentUser.UserId);
         await _db.SaveChangesAsync(cancellationToken);
 

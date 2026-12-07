@@ -34,6 +34,12 @@ public sealed class PostJournalEntryCommandHandler
                 cancellationToken)
             ?? throw new NotFoundException(nameof(Domain.Entities.JournalEntry), request.JournalEntryId);
 
+        // SoD: the user who created a journal entry cannot be the same user who posts it.
+        if (entry.CreatedBy == _currentUser.UserId.ToString())
+            throw new ConflictException(
+                "Segregation of duties: the author of a journal entry cannot post it.",
+                "SOD_VIOLATION");
+
         entry.Post();
         await _db.SaveChangesAsync(cancellationToken);
 

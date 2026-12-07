@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.EntityFrameworkCore;
 using NGO.PMS.SharedKernel.Api;
 using NGO.PMS.SharedKernel.Exceptions;
 
@@ -124,6 +125,17 @@ public class GlobalExceptionHandler : IExceptionHandler
                     message = keyEx.Message,
                     detail = keyEx.Message,
                     errorDetails = new[] { new ApiError("NOT_FOUND", keyEx.Message) }
+                }),
+
+            DbUpdateConcurrencyException => (
+                HttpStatusCode.Conflict,
+                (object)new
+                {
+                    success = false,
+                    code = "CONCURRENCY_CONFLICT",
+                    message = "The record was modified by another user. Please reload and try again.",
+                    detail = "Optimistic concurrency conflict detected.",
+                    errorDetails = new[] { new ApiError("CONCURRENCY_CONFLICT", "The record was modified by another user. Please reload and try again.") }
                 }),
 
             ArgumentException argEx => (

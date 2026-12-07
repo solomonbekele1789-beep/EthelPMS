@@ -24,6 +24,9 @@ public class JournalEntryConfiguration : IEntityTypeConfiguration<JournalEntry>
             .HasForeignKey(l => l.JournalEntryId)
             .OnDelete(DeleteBehavior.Cascade);
 
+        // PostgreSQL xmin system column — provides optimistic concurrency at no extra storage cost.
+        builder.Property<uint>("xmin").HasColumnType("xid").IsRowVersion();
+
         // Indexes
         builder.HasIndex(e => new { e.OrganizationId, e.TransactionDate })
             .HasDatabaseName("ix_journal_entries_org_date");

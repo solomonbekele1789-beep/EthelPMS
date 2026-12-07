@@ -53,5 +53,8 @@ public class StockItemConfiguration : IEntityTypeConfiguration<StockItem>
         builder.HasIndex(e => new { e.OrganizationId, e.ItemCode })
             .IsUnique()
             .HasDatabaseName("uq_stock_items_org_code");
+
+        // xmin for optimistic concurrency on quantity-on-hand updates
+        builder.Property<uint>("xmin").HasColumnType("xid").IsRowVersion();
     }
 }
