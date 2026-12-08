@@ -619,12 +619,12 @@ try
         job => job.RunAnalyzeAsync(),
         Cron.Weekly(DayOfWeek.Sunday, 4));
 
-    RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Application.Jobs.CorrelateEventsJob>(
+    RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Infrastructure.Jobs.CorrelateEventsJob>(
         "monitoring-correlate",
         job => job.ExecuteAsync(CancellationToken.None),
         "*/60 * * * * *");
 
-    RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Application.Jobs.HealthCheckPollerJob>(
+    RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Infrastructure.Jobs.HealthCheckPollerJob>(
         "monitoring-healthcheck",
         job => job.ExecuteAsync(CancellationToken.None),
         "*/60 * * * * *");
