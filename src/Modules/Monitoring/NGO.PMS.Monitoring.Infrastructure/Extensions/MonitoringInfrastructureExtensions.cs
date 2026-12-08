@@ -1,7 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using NGO.PMS.Monitoring.Application.Services;
+using NGO.PMS.Monitoring.Infrastructure.Channels;
+using NGO.PMS.Monitoring.Infrastructure.OTel;
 using NGO.PMS.Monitoring.Infrastructure.Persistence;
+using OpenTelemetry.Trace;
 
 namespace NGO.PMS.Monitoring.Infrastructure.Extensions;
 
@@ -19,6 +23,20 @@ public static class MonitoringInfrastructureExtensions
                 .UseNpgsql(connectionString)
                 .UseSnakeCaseNamingConvention());
 
+        // Ingestion channel (singleton — shared across all requests)
+        var channel = new EventIngestionChannel();
+        services.AddSingleton<EventIngestionChannel>(channel);
+        services.AddSingleton<IEventIngestionChannel>(channel);
+
+        // Background service that drains the channel to DB
+        services.AddHostedService<SystemEventIngestionService>();
+
         return services;
+    }
+
+    public static TracerProviderBuilder AddMonitoringInstrumentation(
+        this TracerProviderBuilder builder)
+    {
+        return builder.AddProcessor<MonitoringActivityProcessor>();
     }
 }

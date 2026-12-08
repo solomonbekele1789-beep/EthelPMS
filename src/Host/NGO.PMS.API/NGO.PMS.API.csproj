@@ -63,6 +63,7 @@
     <ProjectReference Include="..\..\Modules\Governance\NGO.PMS.Governance.API\NGO.PMS.Governance.API.csproj" />
     <ProjectReference Include="..\..\Modules\HR\NGO.PMS.HR.API\NGO.PMS.HR.API.csproj" />
     <ProjectReference Include="..\..\Modules\Administration\NGO.PMS.Administration.API\NGO.PMS.Administration.API.csproj" />
+    <ProjectReference Include="..\..\Modules\Monitoring\NGO.PMS.Monitoring.API\NGO.PMS.Monitoring.API.csproj" />
   </ItemGroup>
 
 </Project>

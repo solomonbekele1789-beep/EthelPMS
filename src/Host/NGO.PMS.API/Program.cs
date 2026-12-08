@@ -1,6 +1,12 @@
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.OpenApi;
 using NGO.PMS.API.Services;
+using NGO.PMS.Monitoring.Application.Behaviors;
+using NGO.PMS.Monitoring.Infrastructure.Extensions;
+using NGO.PMS.Monitoring.API.Middleware;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
+using OpenTelemetry.Metrics;
 using NGO.PMS.SharedKernel.Audit;
 using NGO.PMS.SharedKernel.Services;
 using System.Threading.RateLimiting;
@@ -125,6 +131,26 @@ builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("database", tags: ["ready"])
     .AddNpgSql(connectionString, name: "postgresql", tags: ["ready"]);
 
+// ── OpenTelemetry ─────────────────────────────────────────
+builder.Services.AddOpenTelemetry()
+    .ConfigureResource(resource => resource.AddService("EthelPMS.API"))
+    .WithTracing(tracing => tracing
+        .AddAspNetCoreInstrumentation(options =>
+        {
+            options.RecordException = true;
+            options.Filter = ctx =>
+                !ctx.Request.Path.StartsWithSegments("/health") &&
+                !ctx.Request.Path.StartsWithSegments("/hangfire");
+        })
+        .AddEntityFrameworkCoreInstrumentation(options =>
+        {
+            options.SetDbStatementForText = false;
+        })
+        .AddHttpClientInstrumentation()
+        .AddMonitoringInstrumentation())
+    .WithMetrics(metrics => metrics
+        .AddAspNetCoreInstrumentation());
+
 // ── MediatR + Pipeline Behaviors ─────────────────────────
 builder.Services.AddMediatR(cfg =>
 {
@@ -139,6 +165,7 @@ builder.Services.AddMediatR(cfg =>
     cfg.AddBehavior(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
     cfg.AddBehavior(typeof(IPipelineBehavior<,>), typeof(RetryBehavior<,>));
     cfg.AddBehavior(typeof(IPipelineBehavior<,>), typeof(PerformanceBehavior<,>));
+    cfg.AddBehavior(typeof(IPipelineBehavior<,>), typeof(MonitoringBehavior<,>));
 });
 
 // ── FluentValidation ─────────────────────────────────────
@@ -312,6 +339,7 @@ builder.Services.AddKnowledgeMgmtModule(builder.Configuration);
 builder.Services.AddPartnershipsModule(builder.Configuration);
 builder.Services.AddSystemReportsModule(builder.Configuration);
 builder.Services.AddImportExportModule(builder.Configuration);
+builder.Services.AddMonitoringModule(builder.Configuration);
 
 // ── Hangfire ─────────────────────────────────────────────
 builder.Services.AddHangfire(config => config
@@ -555,6 +583,7 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAntiforgery();
 app.UseMiddleware<TenantResolutionMiddleware>();   // Resolves tenant from JWT claim + DB
+app.UseMiddleware<MonitoringEnrichmentMiddleware>(); // Enriches OTel with tenant.id
 app.UseMiddleware<TenantContextMiddleware>();      // Sets PostgreSQL RLS session variable
 app.UseMiddleware<ModuleAccessMiddleware>();       // Checks tenant module access before authorization
 app.UseAuthorization();
@@ -589,6 +618,16 @@ try
         "db-weekly-analyze",
         job => job.RunAnalyzeAsync(),
         Cron.Weekly(DayOfWeek.Sunday, 4));
+
+    RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Application.Jobs.CorrelateEventsJob>(
+        "monitoring-correlate",
+        job => job.ExecuteAsync(CancellationToken.None),
+        "*/60 * * * * *");
+
+    RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Application.Jobs.HealthCheckPollerJob>(
+        "monitoring-healthcheck",
+        job => job.ExecuteAsync(CancellationToken.None),
+        "*/60 * * * * *");
 }
 catch (Exception ex) when (ex is Hangfire.PostgreSql.PostgreSqlDistributedLockException
                                or Npgsql.NpgsqlException

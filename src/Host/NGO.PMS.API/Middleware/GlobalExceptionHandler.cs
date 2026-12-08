@@ -1,6 +1,10 @@
+using System.Diagnostics;
 using System.Net;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using NGO.PMS.Monitoring.Application.DTOs;
+using NGO.PMS.Monitoring.Application.Services;
+using NGO.PMS.Monitoring.Domain.Enums;
 using NGO.PMS.SharedKernel.Api;
 using NGO.PMS.SharedKernel.Exceptions;
 
@@ -12,9 +16,15 @@ namespace NGO.PMS.API.Middleware;
 public class GlobalExceptionHandler : IExceptionHandler
 {
     private readonly ILogger<GlobalExceptionHandler> _logger;
+    private readonly IEventIngestionChannel _channel;
 
-    public GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger)
-        => _logger = logger;
+    public GlobalExceptionHandler(
+        ILogger<GlobalExceptionHandler> logger,
+        IEventIngestionChannel channel)
+    {
+        _logger = logger;
+        _channel = channel;
+    }
 
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext,
@@ -172,6 +182,13 @@ public class GlobalExceptionHandler : IExceptionHandler
                 })
         };
 
+        // Emit to monitoring — skip cancellations and errors already captured by MonitoringBehavior
+        if (exception is not OperationCanceledException and not TaskCanceledException
+            && Activity.Current?.GetTagItem("monitoring.captured") as string != "true")
+        {
+            EmitToChannel(httpContext, exception, (int)statusCode);
+        }
+
         if (statusCode == HttpStatusCode.InternalServerError)
         {
             _logger.LogError(exception, "Unhandled exception: {Message}", exception.Message);
@@ -185,5 +202,41 @@ public class GlobalExceptionHandler : IExceptionHandler
         httpContext.Response.StatusCode = (int)statusCode;
         await httpContext.Response.WriteAsJsonAsync(response, cancellationToken);
         return true;
+    }
+
+    private void EmitToChannel(HttpContext ctx, Exception exception, int statusCode)
+    {
+        try
+        {
+            var module = ctx.Request.RouteValues["controller"] as string ?? "Unknown";
+            var endpoint = ctx.Request.Path.Value;
+            var fingerprint = ErrorFingerprinter.Compute(
+                exception.GetType().Name, module, endpoint);
+
+            var severity = statusCode >= 500 ? IncidentSeverity.High : IncidentSeverity.Low;
+            var category = statusCode >= 500
+                ? SystemEventCategory.Exception
+                : SystemEventCategory.HttpError;
+
+            _channel.TryWrite(new SystemEventDto
+            {
+                Fingerprint = fingerprint,
+                EventCategory = category,
+                Severity = severity,
+                TraceId = Activity.Current?.TraceId.ToString() ?? string.Empty,
+                SpanId = Activity.Current?.SpanId.ToString() ?? string.Empty,
+                Module = module,
+                Endpoint = endpoint,
+                HttpStatusCode = statusCode,
+                ExceptionType = exception.GetType().FullName,
+                ErrorMessage = exception.Message,
+                StackTrace = statusCode >= 500 ? exception.StackTrace : null,
+                OccurredAt = DateTimeOffset.UtcNow
+            });
+        }
+        catch
+        {
+            // Never block request handling
+        }
     }
 }
