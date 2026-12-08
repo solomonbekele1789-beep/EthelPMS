@@ -76,6 +76,12 @@
     <Project Path="src/Modules/MEAL/NGO.PMS.MEAL.Domain/NGO.PMS.MEAL.Domain.csproj" />
     <Project Path="src/Modules/MEAL/NGO.PMS.MEAL.Infrastructure/NGO.PMS.MEAL.Infrastructure.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Monitoring/">
+    <Project Path="src/Modules/Monitoring/NGO.PMS.Monitoring.API/NGO.PMS.Monitoring.API.csproj" />
+    <Project Path="src/Modules/Monitoring/NGO.PMS.Monitoring.Application/NGO.PMS.Monitoring.Application.csproj" />
+    <Project Path="src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/NGO.PMS.Monitoring.Domain.csproj" />
+    <Project Path="src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/NGO.PMS.Monitoring.Infrastructure.csproj" />
+  </Folder>
   <Folder Name="/src/Modules/Notifications/">
     <Project Path="src/Modules/Notifications/NGO.PMS.Notifications.API/NGO.PMS.Notifications.API.csproj" />
     <Project Path="src/Modules/Notifications/NGO.PMS.Notifications.Application/NGO.PMS.Notifications.Application.csproj" />

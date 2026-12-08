@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\NGO.PMS.Monitoring.Application\NGO.PMS.Monitoring.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="$(EFCoreVersion)" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="$(NpgsqlEFCoreVersion)" />
+    <PackageReference Include="EFCore.NamingConventions" Version="$(EFCoreNamingConventionsVersion)" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="$(OTelVersion)" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="$(OTelAspNetCoreVersion)" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.EntityFrameworkCore" Version="$(OTelEFCoreVersion)" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="$(OTelAspNetCoreVersion)" />
+  </ItemGroup>
+</Project>

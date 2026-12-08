@@ -23,6 +23,9 @@
     <AutoMapperVersion>16.2.0</AutoMapperVersion>
     <NpgsqlEFCoreVersion>10.0.3</NpgsqlEFCoreVersion>
     <EFCoreNamingConventionsVersion>10.0.0</EFCoreNamingConventionsVersion>
+    <OTelVersion>1.12.0</OTelVersion>
+    <OTelAspNetCoreVersion>1.12.0</OTelAspNetCoreVersion>
+    <OTelEFCoreVersion>1.12.0-beta.1</OTelEFCoreVersion>
     <DapperVersion>2.1.89</DapperVersion>
     <TestSdkVersion>17.13.0</TestSdkVersion>
     <XunitVersion>2.9.3</XunitVersion>
