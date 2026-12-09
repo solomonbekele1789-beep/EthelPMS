@@ -20,21 +20,21 @@
 
 | Stage | Title | Backend | Frontend | Status |
 |-------|-------|---------|----------|--------|
-| 1 | Module scaffold + DB schema | [ ] | — | Not started |
-| 2 | OTel instrumentation + ingestion pipeline | [ ] | — | Not started |
-| 3 | Incident correlation engine | [ ] | — | Not started |
-| 4 | Health check infrastructure | [ ] | — | Not started |
-| 5 | Incident domain + application layer | [ ] | — | Not started |
-| 6 | Monitoring API (controllers + permissions) | [ ] | — | Not started |
-| 7 | Notifications integration | [ ] | — | Not started |
-| 8 | Frontend — Angular module scaffold | — | [ ] | Not started |
-| 9 | Frontend — System Health Overview page | — | [ ] | Not started |
-| 10 | Frontend — Tenant Health Overview page | — | [ ] | Not started |
-| 11 | Frontend — Incident List page | — | [ ] | Not started |
-| 12 | Frontend — Incident Detail page | — | [ ] | Not started |
-| 13 | Frontend — Platform/Multi-Tenant view | — | [ ] | Not started |
-| 14 | Proactive threshold monitoring | [ ] | [ ] | Not started |
-| 15 | Testing scenarios | [ ] | [ ] | Not started |
+| 1 | Module scaffold + DB schema | [x] | — | Done |
+| 2 | OTel instrumentation + ingestion pipeline | [x] | — | Done |
+| 3 | Incident correlation engine | [x] | — | Done |
+| 4 | Health check infrastructure | [x] | — | Done |
+| 5 | Incident domain + application layer | [x] | — | Done |
+| 6 | Monitoring API (controllers + permissions) | [x] | — | Done |
+| 7 | Notifications integration | [x] | — | Done |
+| 8 | Frontend — Angular module scaffold | — | [x] | Done |
+| 9 | Frontend — System Health Overview page | — | [x] | Done |
+| 10 | Frontend — Tenant Health Overview page | — | [x] | Done |
+| 11 | Frontend — Incident List page | — | [x] | Done |
+| 12 | Frontend — Incident Detail page | — | [x] | Done |
+| 13 | Frontend — Platform/Multi-Tenant view | — | [x] | Done |
+| 14 | Proactive threshold monitoring | [x] | [x] | Done |
+| 15 | Testing scenarios | [x] | [x] | Done |
 
 ---
 

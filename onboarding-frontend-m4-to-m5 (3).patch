@@ -1,0 +1,1836 @@
+diff --git a/client/apps/platform-console/src/app/app.routes.ts b/client/apps/platform-console/src/app/app.routes.ts
+index 9157df2..9cb272a 100644
+--- a/client/apps/platform-console/src/app/app.routes.ts
++++ b/client/apps/platform-console/src/app/app.routes.ts
+@@ -46,6 +46,10 @@ export const routes: Routes = [
+         path: 'subscriptions',
+         loadComponent: () => import('./pages/package-list/package-list.component'),
+       },
++      {
++        path: 'trial-policy',
++        loadComponent: () => import('./pages/trial-policy/trial-policy.component'),
++      },
+       {
+         path: 'packages',
+         redirectTo: 'subscriptions',
+diff --git a/client/apps/platform-console/src/app/layouts/admin-layout/admin-layout.component.ts b/client/apps/platform-console/src/app/layouts/admin-layout/admin-layout.component.ts
+index 214988e..b77ed73 100644
+--- a/client/apps/platform-console/src/app/layouts/admin-layout/admin-layout.component.ts
++++ b/client/apps/platform-console/src/app/layouts/admin-layout/admin-layout.component.ts
+@@ -257,6 +257,7 @@ export default class AdminLayoutComponent {
+     { label: 'Dashboard', icon: 'dashboard', route: '/dashboard' },
+     { label: 'Tenants', icon: 'business', route: '/tenants' },
+     { label: 'Packages', icon: 'inventory_2', route: '/packages' },
++    { label: 'Trial Policy', icon: 'policy', route: '/trial-policy' },
+     { label: 'System Health', icon: 'monitor_heart', route: '/system-health' },
+     { label: 'Tenant Health', icon: 'domain_verification', route: '/system-health/tenants' },
+     { label: 'Incidents', icon: 'bug_report', route: '/system-health/incidents' },
+diff --git a/client/apps/platform-console/src/app/pages/tenant-detail/trial-controls-panel.component.ts b/client/apps/platform-console/src/app/pages/tenant-detail/trial-controls-panel.component.ts
+new file mode 100644
+index 0000000..076d38f
+--- /dev/null
++++ b/client/apps/platform-console/src/app/pages/tenant-detail/trial-controls-panel.component.ts
+@@ -0,0 +1,121 @@
++import { Component, inject, input, output, signal } from '@angular/core';
++import { FormsModule } from '@angular/forms';
++import { MatCardModule } from '@angular/material/card';
++import { MatButtonModule } from '@angular/material/button';
++import { MatFormFieldModule } from '@angular/material/form-field';
++import { MatInputModule } from '@angular/material/input';
++import { MatSelectModule } from '@angular/material/select';
++import { NotificationService } from '@ethelpms/shared/ui';
++import { TrialManagementService } from '../../services/trial-management.service';
++
++@Component({
++  selector: 'admin-trial-controls-panel',
++  standalone: true,
++  imports: [
++    FormsModule,
++    MatCardModule,
++    MatButtonModule,
++    MatFormFieldModule,
++    MatInputModule,
++    MatSelectModule,
++  ],
++  template: `
++    <mat-card class="panel">
++      <h3>Trial &amp; Activation Governance</h3>
++
++      <div class="row">
++        <mat-form-field appearance="outline">
++          <mat-label>Extend Trial (days)</mat-label>
++          <input matInput type="number" [(ngModel)]="extendDays" min="1" max="365" />
++        </mat-form-field>
++        <mat-form-field appearance="outline" class="grow">
++          <mat-label>Reason</mat-label>
++          <input matInput [(ngModel)]="extendReason" placeholder="e.g. Procurement approval pending" />
++        </mat-form-field>
++        <button mat-flat-button color="primary" [disabled]="busy()" (click)="extend()">Extend Trial</button>
++      </div>
++
++      <div class="row">
++        <mat-form-field appearance="outline">
++          <mat-label>Expired Trial Lock Mode</mat-label>
++          <mat-select [(ngModel)]="lockMode">
++            <mat-option value="ReadOnly">Read-Only (Allow GET)</mat-option>
++            <mat-option value="Suspended">Suspended (Block All)</mat-option>
++          </mat-select>
++        </mat-form-field>
++        <button mat-stroked-button [disabled]="busy()" (click)="saveLockMode()">Update Lock Mode</button>
++
++        @if (status() === 'PendingActivation') {
++          <button mat-stroked-button color="primary" [disabled]="busy()" (click)="resend()">Resend Activation Key</button>
++          <button mat-stroked-button color="warn" [disabled]="busy()" (click)="revoke()">Revoke Registration</button>
++        }
++      </div>
++    </mat-card>
++  `,
++  styles: [`
++    .panel { padding: 16px; display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
++    h3 { margin: 0; font-size: 16px; }
++    .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
++    .grow { flex: 1; min-width: 200px; }
++  `],
++})
++export class TrialControlsPanelComponent {
++  private readonly service = inject(TrialManagementService);
++  private readonly notify = inject(NotificationService);
++
++  readonly tenantId = input.required<string>();
++  readonly status = input<string>('Active');
++  readonly updated = output<void>();
++
++  readonly busy = signal(false);
++  extendDays = 14;
++  extendReason = '';
++  lockMode: 'ReadOnly' | 'Suspended' = 'ReadOnly';
++
++  extend(): void {
++    this.busy.set(true);
++    this.service.extendTrial(this.tenantId(), this.extendDays, this.extendReason).subscribe({
++      next: () => {
++        this.busy.set(false);
++        this.notify.success(`Trial extended by ${this.extendDays} days.`);
++        this.updated.emit();
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++
++  saveLockMode(): void {
++    this.busy.set(true);
++    this.service.setLockMode(this.tenantId(), this.lockMode).subscribe({
++      next: () => {
++        this.busy.set(false);
++        this.notify.success(`Trial lock mode updated to ${this.lockMode}.`);
++        this.updated.emit();
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++
++  resend(): void {
++    this.busy.set(true);
++    this.service.resendActivation(this.tenantId()).subscribe({
++      next: () => {
++        this.busy.set(false);
++        this.notify.success('New activation key sent via Brevo.');
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++
++  revoke(): void {
++    this.busy.set(true);
++    this.service.revokeActivation(this.tenantId()).subscribe({
++      next: () => {
++        this.busy.set(false);
++        this.notify.success('Pending registration revoked.');
++        this.updated.emit();
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++}
+diff --git a/client/apps/platform-console/src/app/pages/trial-policy/trial-policy.component.ts b/client/apps/platform-console/src/app/pages/trial-policy/trial-policy.component.ts
+new file mode 100644
+index 0000000..c9fb05f
+--- /dev/null
++++ b/client/apps/platform-console/src/app/pages/trial-policy/trial-policy.component.ts
+@@ -0,0 +1,128 @@
++import { Component, OnInit, inject, signal } from '@angular/core';
++import { FormsModule } from '@angular/forms';
++import { MatCardModule } from '@angular/material/card';
++import { MatSlideToggleModule } from '@angular/material/slide-toggle';
++import { MatFormFieldModule } from '@angular/material/form-field';
++import { MatInputModule } from '@angular/material/input';
++import { MatSelectModule } from '@angular/material/select';
++import { MatButtonModule } from '@angular/material/button';
++import { NotificationService } from '@ethelpms/shared/ui';
++import { TrialManagementService, TrialPolicyDto } from '../../services/trial-management.service';
++
++@Component({
++  selector: 'admin-trial-policy',
++  standalone: true,
++  imports: [
++    FormsModule,
++    MatCardModule,
++    MatSlideToggleModule,
++    MatFormFieldModule,
++    MatInputModule,
++    MatSelectModule,
++    MatButtonModule,
++  ],
++  template: `
++    <div class="page">
++      <h1>Global Onboarding &amp; Trial Policy</h1>
++
++      @if (policy(); as p) {
++        <mat-card class="card">
++          <div class="toggles">
++            <mat-slide-toggle [(ngModel)]="p.selfRegistrationEnabled">
++              Allow Self-Service NGO Registration
++            </mat-slide-toggle>
++            <mat-slide-toggle [(ngModel)]="p.requireSuperAdminReview">
++              Require SuperAdmin Approval Before Activation
++            </mat-slide-toggle>
++          </div>
++
++          <div class="grid">
++            <mat-form-field appearance="outline">
++              <mat-label>Default Trial Duration (days)</mat-label>
++              <input matInput type="number" [(ngModel)]="p.defaultTrialDays" />
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Activation Key TTL (minutes)</mat-label>
++              <input matInput type="number" [(ngModel)]="p.activationKeyTtlMinutes" />
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Trial Max Users</mat-label>
++              <input matInput type="number" [(ngModel)]="p.trialMaxUsers" />
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Trial Max Projects</mat-label>
++              <input matInput type="number" [(ngModel)]="p.trialMaxProjects" />
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Trial Max Storage (MB)</mat-label>
++              <input matInput type="number" [(ngModel)]="p.trialMaxStorageMb" />
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Default Expired Trial Lock Mode</mat-label>
++              <mat-select [(ngModel)]="p.defaultLockMode">
++                <mat-option value="ReadOnly">Read-Only</mat-option>
++                <mat-option value="Suspended">Suspended</mat-option>
++              </mat-select>
++            </mat-form-field>
++          </div>
++
++          <div class="actions">
++            <button mat-flat-button color="primary" [disabled]="saving()" (click)="save()">
++              Save Trial Policy
++            </button>
++          </div>
++        </mat-card>
++      }
++    </div>
++  `,
++  styles: [`
++    .page { display: flex; flex-direction: column; gap: 16px; max-width: 840px; }
++    h1 { margin: 0; font-size: 24px; }
++    .card { padding: 20px; display: flex; flex-direction: column; gap: 20px; }
++    .toggles { display: flex; flex-direction: column; gap: 12px; }
++    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
++    .actions { display: flex; justify-content: flex-end; }
++  `],
++})
++export default class TrialPolicyComponent implements OnInit {
++  private readonly service = inject(TrialManagementService);
++  private readonly notify = inject(NotificationService);
++
++  readonly policy = signal<TrialPolicyDto | null>(null);
++  readonly saving = signal(false);
++
++  ngOnInit(): void {
++    this.service.getTrialPolicy().subscribe((p) => this.policy.set(p));
++  }
++
++  save(): void {
++    const p = this.policy();
++    if (!p) return;
++    this.saving.set(true);
++    this.service
++      .updateTrialPolicy({
++        selfRegistrationEnabled: p.selfRegistrationEnabled,
++        requireSuperAdminReview: p.requireSuperAdminReview,
++        defaultTrialDays: Number(p.defaultTrialDays),
++        trialMaxUsers: Number(p.trialMaxUsers),
++        trialMaxProjects: Number(p.trialMaxProjects),
++        trialMaxStorageMb: Number(p.trialMaxStorageMb),
++        activationKeyTtlMinutes: Number(p.activationKeyTtlMinutes),
++        defaultLockMode: p.defaultLockMode,
++        allowedTrialModules: p.allowedTrialModules,
++      })
++      .subscribe({
++        next: (updated) => {
++          this.policy.set(updated);
++          this.saving.set(false);
++          this.notify.success('Global trial policy saved.');
++        },
++        error: () => this.saving.set(false),
++      });
++  }
++}
+diff --git a/client/apps/platform-console/src/app/services/trial-management.service.ts b/client/apps/platform-console/src/app/services/trial-management.service.ts
+new file mode 100644
+index 0000000..cd4424c
+--- /dev/null
++++ b/client/apps/platform-console/src/app/services/trial-management.service.ts
+@@ -0,0 +1,51 @@
++import { Injectable, inject } from '@angular/core';
++import { Observable } from 'rxjs';
++import { ApiService } from '@ethelpms/shared/core';
++
++export interface TrialPolicyDto {
++  id: string;
++  selfRegistrationEnabled: boolean;
++  requireSuperAdminReview: boolean;
++  defaultTrialDays: number;
++  trialMaxUsers: number;
++  trialMaxProjects: number;
++  trialMaxStorageMb: number;
++  activationKeyTtlMinutes: number;
++  defaultLockMode: 'ReadOnly' | 'Suspended';
++  allowedTrialModules: string[];
++  updatedAt: string;
++  updatedBy?: string | null;
++}
++
++@Injectable({ providedIn: 'root' })
++export class TrialManagementService {
++  private readonly api = inject(ApiService);
++
++  getTrialPolicy(): Observable<TrialPolicyDto> {
++    return this.api.get<TrialPolicyDto>('/platform/trial-policy');
++  }
++
++  updateTrialPolicy(payload: Omit<TrialPolicyDto, 'id' | 'updatedAt' | 'updatedBy'>): Observable<TrialPolicyDto> {
++    return this.api.put<TrialPolicyDto>('/platform/trial-policy', payload);
++  }
++
++  extendTrial(tenantId: string, additionalDays: number, reason: string): Observable<unknown> {
++    return this.api.post(`/platform/tenants/${tenantId}/trial/extend`, { additionalDays, reason });
++  }
++
++  convertTrial(tenantId: string, subscriptionPackageId: string): Observable<unknown> {
++    return this.api.post(`/platform/tenants/${tenantId}/trial/convert`, { subscriptionPackageId });
++  }
++
++  setLockMode(tenantId: string, lockMode: 'ReadOnly' | 'Suspended'): Observable<unknown> {
++    return this.api.put(`/platform/tenants/${tenantId}/trial/lock-mode`, { lockMode });
++  }
++
++  resendActivation(tenantId: string): Observable<unknown> {
++    return this.api.post(`/platform/tenants/${tenantId}/activation/resend`, {});
++  }
++
++  revokeActivation(tenantId: string): Observable<void> {
++    return this.api.post<void>(`/platform/tenants/${tenantId}/activation/revoke`, {});
++  }
++}
+diff --git a/client/apps/web/src/app/app.routes.ts b/client/apps/web/src/app/app.routes.ts
+index 141aadf..48312c1 100644
+--- a/client/apps/web/src/app/app.routes.ts
++++ b/client/apps/web/src/app/app.routes.ts
+@@ -3,6 +3,12 @@ import { authGuard, moduleGuard } from '@ethelpms/shared/core';
+ import { profileRoute } from '@ethelpms/modules/identity';
+ 
+ export const routes: Routes = [
++  // ── Self-Service Tenant Onboarding (full-viewport split canvas) ───────
++  {
++    path: 'onboarding',
++    loadComponent: () => import('@ethelpms/modules/identity').then(m => m.OnboardingShellComponent)
++  },
++
+   // ── Auth pages (auth-layout: centered card) ──────────────────────────
+   {
+     path: 'auth',
+diff --git a/client/apps/web/src/app/layouts/main-layout/trial-banner.component.ts b/client/apps/web/src/app/layouts/main-layout/trial-banner.component.ts
+new file mode 100644
+index 0000000..547b0af
+--- /dev/null
++++ b/client/apps/web/src/app/layouts/main-layout/trial-banner.component.ts
+@@ -0,0 +1,43 @@
++import { Component, input, signal } from '@angular/core';
++import { MatIconModule } from '@angular/material/icon';
++import { MatButtonModule } from '@angular/material/button';
++
++@Component({
++  selector: 'app-trial-banner',
++  standalone: true,
++  imports: [MatIconModule, MatButtonModule],
++  template: `
++    @if (!dismissed() && (daysRemaining() !== null || readOnly())) {
++      <div class="trial-banner" [class.readonly]="readOnly()">
++        <div class="left">
++          <mat-icon>{{ readOnly() ? 'lock' : 'schedule' }}</mat-icon>
++          @if (readOnly()) {
++            <span>Your 30-day free trial has ended. Workspace is in <strong>Read-Only</strong> mode.</span>
++          } @else {
++            <span>Free Trial: <strong>{{ daysRemaining() }} day(s)</strong> remaining.</span>
++          }
++        </div>
++        @if (!readOnly()) {
++          <button mat-icon-button (click)="dismissed.set(true)" aria-label="Dismiss trial banner">
++            <mat-icon>close</mat-icon>
++          </button>
++        }
++      </div>
++    }
++  `,
++  styles: [`
++    .trial-banner {
++      display: flex; align-items: center; justify-content: space-between;
++      padding: 6px 16px; background: #eff6ff; color: #1e40af;
++      border-bottom: 1px solid #bfdbfe; font-size: 13px;
++    }
++    .trial-banner.readonly { background: #fef2f2; color: #991b1b; border-bottom-color: #fecaca; }
++    .left { display: flex; align-items: center; gap: 8px; }
++    .left mat-icon { font-size: 18px; width: 18px; height: 18px; }
++  `],
++})
++export class TrialBannerComponent {
++  readonly daysRemaining = input<number | null>(null);
++  readonly readOnly = input<boolean>(false);
++  readonly dismissed = signal(false);
++}
+diff --git a/client/libs/modules/identity/src/index.ts b/client/libs/modules/identity/src/index.ts
+index 4fd8c86..afe33b2 100644
+--- a/client/libs/modules/identity/src/index.ts
++++ b/client/libs/modules/identity/src/index.ts
+@@ -4,6 +4,7 @@ export { default as SetupPasswordComponent } from './lib/pages/setup-password/se
+ export { default as ForgotPasswordComponent } from './lib/pages/forgot-password/forgot-password.component';
+ export { default as ResetPasswordComponent } from './lib/pages/reset-password/reset-password.component';
+ export { default as OrganizationSettingsComponent } from './lib/pages/organization-settings/organization-settings.component';
++export { default as OnboardingShellComponent } from './lib/onboarding/onboarding-shell.component';
+ 
+ // Routes
+ export { userRoutes, roleRoutes, officeRoutes, locationRoutes, profileRoute } from './lib/routes';
+diff --git a/client/libs/modules/identity/src/lib/onboarding/components/step-activation.component.ts b/client/libs/modules/identity/src/lib/onboarding/components/step-activation.component.ts
+new file mode 100644
+index 0000000..cd0057a
+--- /dev/null
++++ b/client/libs/modules/identity/src/lib/onboarding/components/step-activation.component.ts
+@@ -0,0 +1,257 @@
++import { Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core';
++import { FormsModule } from '@angular/forms';
++import { Router } from '@angular/router';
++import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
++import { interval, switchMap, takeWhile } from 'rxjs';
++import { MatButtonModule } from '@angular/material/button';
++import { MatIconModule } from '@angular/material/icon';
++import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
++import { OnboardingService } from '../onboarding.service';
++import { OnboardingStore } from '../onboarding.store';
++
++@Component({
++  selector: 'id-step-activation',
++  standalone: true,
++  imports: [FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
++  template: `
++    <div class="step-body">
++      @if (!store.statusToken()) {
++        <h2>Enter your Activation Key</h2>
++        <p class="lead">
++          We sent a one-time activation key to <strong>{{ store.maskedEmail() || store.draft().adminEmail }}</strong>.
++          It expires in 15 minutes.
++        </p>
++
++        <div class="key-input-row" [class.shake]="shaking()">
++          <span class="prefix">ETHEL</span>
++          <span class="dash">-</span>
++          <input
++            class="seg"
++            maxlength="4"
++            [ngModel]="seg1()"
++            (ngModelChange)="seg1.set(cleanSeg($event))"
++            (paste)="onPaste($event)"
++            placeholder="XXXX"
++            aria-label="Activation key segment 1"
++          />
++          <span class="dash">-</span>
++          <input
++            class="seg"
++            maxlength="4"
++            [ngModel]="seg2()"
++            (ngModelChange)="seg2.set(cleanSeg($event))"
++            (paste)="onPaste($event)"
++            placeholder="XXXX"
++            aria-label="Activation key segment 2"
++          />
++          <span class="dash">-</span>
++          <input
++            class="seg"
++            maxlength="4"
++            [ngModel]="seg3()"
++            (ngModelChange)="seg3.set(cleanSeg($event))"
++            (paste)="onPaste($event)"
++            placeholder="XXXX"
++            aria-label="Activation key segment 3"
++          />
++        </div>
++
++        @if (errorMsg()) {
++          <div class="error-box">{{ errorMsg() }}</div>
++        }
++
++        <div class="verify-actions">
++          <button
++            mat-flat-button
++            color="primary"
++            [disabled]="verifying() || fullKey().length < 18"
++            (click)="verify()"
++          >
++            @if (verifying()) {
++              <mat-spinner diameter="18" />
++            } @else {
++              Activate &amp; Provision Workspace
++            }
++          </button>
++
++          <button
++            mat-stroked-button
++            [disabled]="resendCooldown() > 0 || resending()"
++            (click)="resend()"
++          >
++            @if (resendCooldown() > 0) {
++              Resend Key ({{ resendCooldown() }}s)
++            } @else {
++              Resend Activation Key
++            }
++          </button>
++        </div>
++      } @else {
++        <h2>Provisioning your workspace</h2>
++        <p class="lead">Setting up your isolated organization, roles, and selected modules...</p>
++
++        <div class="timeline">
++          @for (st of store.provisioningStatus()?.steps ?? []; track st.step) {
++            <div class="timeline-step" [class.done]="st.status === 'Completed'" [class.failed]="st.status === 'Failed'">
++              <mat-icon>{{ st.status === 'Completed' ? 'check_circle' : st.status === 'Failed' ? 'error' : 'hourglass_top' }}</mat-icon>
++              <span>{{ st.step }}</span>
++            </div>
++          }
++        </div>
++
++        @if (store.provisioningStatus()?.readyToSignIn) {
++          <div class="ready-box">
++            <mat-icon>celebration</mat-icon>
++            <div>
++              <strong>Your 30-day free trial workspace is ready!</strong>
++              <p>Sign in with your administrator email and password to launch EthelPMS.</p>
++            </div>
++          </div>
++          <button mat-flat-button color="primary" (click)="goToLogin()">
++            Sign In to Your Workspace <mat-icon iconPositionEnd>login</mat-icon>
++          </button>
++        }
++      }
++    </div>
++  `,
++  styles: [`
++    .step-body { display: flex; flex-direction: column; gap: 18px; }
++    h2 { margin: 0; font-size: 22px; color: #0f172a; }
++    .lead { margin: 0; color: #475569; font-size: 14px; }
++    .key-input-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
++    .prefix { font-family: monospace; font-size: 18px; font-weight: 700; color: #1e293b; padding: 10px 12px; background: #f1f5f9; border-radius: 6px; }
++    .dash { font-weight: 700; color: #94a3b8; }
++    .seg {
++      width: 78px; text-align: center; font-family: monospace; font-size: 18px; font-weight: 700;
++      padding: 10px 8px; border: 2px solid #cbd5e1; border-radius: 8px; text-transform: uppercase;
++    }
++    .seg:focus { outline: none; border-color: #2563eb; }
++    .verify-actions { display: flex; gap: 12px; flex-wrap: wrap; }
++    .error-box { background: #fef2f2; color: #991b1b; padding: 10px 14px; border-radius: 6px; font-size: 13px; }
++    .timeline { display: flex; flex-direction: column; gap: 10px; }
++    .timeline-step { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #475569; }
++    .timeline-step.done { color: #16a34a; font-weight: 600; }
++    .timeline-step.failed { color: #dc2626; }
++    .ready-box { display: flex; gap: 12px; align-items: center; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 14px 16px; border-radius: 8px; }
++    .ready-box p { margin: 4px 0 0; font-size: 13px; }
++    @keyframes shakeAnim {
++      0%, 100% { transform: translateX(0); }
++      25% { transform: translateX(-6px); }
++      75% { transform: translateX(6px); }
++    }
++    .shake { animation: shakeAnim 240ms ease; }
++    @media (prefers-reduced-motion: reduce) { .shake { animation: none; } }
++  `],
++})
++export class StepActivationComponent implements OnInit {
++  readonly store = inject(OnboardingStore);
++  private readonly api = inject(OnboardingService);
++  private readonly router = inject(Router);
++  private readonly destroyRef = inject(DestroyRef);
++
++  readonly initialKey = input<string | null>(null);
++
++  readonly seg1 = signal('');
++  readonly seg2 = signal('');
++  readonly seg3 = signal('');
++  readonly verifying = signal(false);
++  readonly resending = signal(false);
++  readonly shaking = signal(false);
++  readonly errorMsg = signal<string | null>(null);
++  readonly resendCooldown = signal(60);
++
++  readonly fullKey = computed(() => `ETHEL-${this.seg1()}-${this.seg2()}-${this.seg3()}`);
++
++  ngOnInit(): void {
++    const prefill = this.initialKey();
++    if (prefill) {
++      this.distributeKey(prefill);
++    }
++
++    interval(1000)
++      .pipe(takeUntilDestroyed(this.destroyRef))
++      .subscribe(() => {
++        if (this.resendCooldown() > 0) {
++          this.resendCooldown.update((v) => v - 1);
++        }
++      });
++  }
++
++  cleanSeg(val: string): string {
++    return val.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
++  }
++
++  onPaste(event: ClipboardEvent): void {
++    const text = event.clipboardData?.getData('text') ?? '';
++    if (text.length > 4) {
++      event.preventDefault();
++      this.distributeKey(text);
++    }
++  }
++
++  verify(): void {
++    const token = this.store.registrationToken();
++    if (!token) return;
++
++    this.verifying.set(true);
++    this.errorMsg.set(null);
++    this.api.verifyActivation(token, this.fullKey()).subscribe({
++      next: (res) => {
++        this.verifying.set(false);
++        this.store.statusToken.set(res.statusToken);
++        this.store.clearDraft();
++        this.pollProvisioning(res.statusToken);
++      },
++      error: (err) => {
++        this.verifying.set(false);
++        this.errorMsg.set(err?.error?.message ?? 'Invalid or expired activation key.');
++        this.shaking.set(true);
++        setTimeout(() => this.shaking.set(false), 300);
++      },
++    });
++  }
++
++  resend(): void {
++    const token = this.store.registrationToken();
++    if (!token) return;
++    this.resending.set(true);
++    this.errorMsg.set(null);
++    this.api.resendKey(token).subscribe({
++      next: (res) => {
++        this.resending.set(false);
++        this.store.expiresAtUtc.set(res.expiresAtUtc);
++        this.resendCooldown.set(60);
++      },
++      error: (err) => {
++        this.resending.set(false);
++        this.errorMsg.set(err?.error?.message ?? 'Unable to resend key right now.');
++      },
++    });
++  }
++
++  goToLogin(): void {
++    this.router.navigate(['/auth/login']);
++  }
++
++  private distributeKey(raw: string): void {
++    const cleaned = raw.toUpperCase().replace(/^ETHEL-?/, '').replace(/[^A-Z0-9]/g, '');
++    this.seg1.set(cleaned.slice(0, 4));
++    this.seg2.set(cleaned.slice(4, 8));
++    this.seg3.set(cleaned.slice(8, 12));
++  }
++
++  private pollProvisioning(statusToken: string): void {
++    this.api.getStatus(statusToken).subscribe((res) => {
++      this.store.provisioningStatus.set(res);
++      if (!res.readyToSignIn) {
++        interval(1200)
++          .pipe(
++            switchMap(() => this.api.getStatus(statusToken)),
++            takeWhile((s) => !s.readyToSignIn, true),
++            takeUntilDestroyed(this.destroyRef)
++          )
++          .subscribe((s) => this.store.provisioningStatus.set(s));
++      }
++    });
++  }
++}
+diff --git a/client/libs/modules/identity/src/lib/onboarding/components/step-admin-account.component.ts b/client/libs/modules/identity/src/lib/onboarding/components/step-admin-account.component.ts
+new file mode 100644
+index 0000000..d3c8604
+--- /dev/null
++++ b/client/libs/modules/identity/src/lib/onboarding/components/step-admin-account.component.ts
+@@ -0,0 +1,184 @@
++import { Component, computed, inject, output, signal } from '@angular/core';
++import { FormsModule } from '@angular/forms';
++import { MatFormFieldModule } from '@angular/material/form-field';
++import { MatInputModule } from '@angular/material/input';
++import { MatButtonModule } from '@angular/material/button';
++import { MatIconModule } from '@angular/material/icon';
++import { OnboardingStore } from '../onboarding.store';
++
++@Component({
++  selector: 'id-step-admin-account',
++  standalone: true,
++  imports: [
++    FormsModule,
++    MatFormFieldModule,
++    MatInputModule,
++    MatButtonModule,
++    MatIconModule,
++  ],
++  template: `
++    <div class="step-body">
++      <h2>Create your administrator account</h2>
++      <p class="lead">You will receive a one-time activation key at this email address.</p>
++
++      <div class="form-grid">
++        <mat-form-field appearance="outline">
++          <mat-label>First Name</mat-label>
++          <input
++            matInput
++            [ngModel]="store.draft().adminFirstName"
++            (ngModelChange)="store.patchDraft({ adminFirstName: $event })"
++            required
++          />
++        </mat-form-field>
++
++        <mat-form-field appearance="outline">
++          <mat-label>Last Name</mat-label>
++          <input
++            matInput
++            [ngModel]="store.draft().adminLastName"
++            (ngModelChange)="store.patchDraft({ adminLastName: $event })"
++            required
++          />
++        </mat-form-field>
++
++        <mat-form-field appearance="outline" class="full">
++          <mat-label>Work Email</mat-label>
++          <input
++            matInput
++            type="email"
++            [ngModel]="store.draft().adminEmail"
++            (ngModelChange)="store.patchDraft({ adminEmail: $event })"
++            placeholder="director@yourngo.org"
++            required
++          />
++        </mat-form-field>
++
++        <mat-form-field appearance="outline">
++          <mat-label>Primary HQ Office Name</mat-label>
++          <input
++            matInput
++            [ngModel]="store.draft().headOfficeName"
++            (ngModelChange)="store.patchDraft({ headOfficeName: $event })"
++            placeholder="Addis Ababa Head Office"
++          />
++        </mat-form-field>
++
++        <mat-form-field appearance="outline">
++          <mat-label>Phone (optional)</mat-label>
++          <input
++            matInput
++            [ngModel]="store.draft().adminPhone"
++            (ngModelChange)="store.patchDraft({ adminPhone: $event })"
++            placeholder="+251 9..."
++          />
++        </mat-form-field>
++
++        <mat-form-field appearance="outline">
++          <mat-label>Password</mat-label>
++          <input
++            matInput
++            [type]="hidePassword() ? 'password' : 'text'"
++            [ngModel]="store.password()"
++            (ngModelChange)="store.password.set($event)"
++            required
++          />
++          <button mat-icon-button matSuffix type="button" (click)="hidePassword.set(!hidePassword())">
++            <mat-icon>{{ hidePassword() ? 'visibility' : 'visibility_off' }}</mat-icon>
++          </button>
++        </mat-form-field>
++
++        <mat-form-field appearance="outline">
++          <mat-label>Confirm Password</mat-label>
++          <input
++            matInput
++            [type]="hidePassword() ? 'password' : 'text'"
++            [ngModel]="confirmPassword()"
++            (ngModelChange)="confirmPassword.set($event)"
++            required
++          />
++        </mat-form-field>
++      </div>
++
++      @if (store.password().length > 0) {
++        <div class="strength-box">
++          <div class="bars">
++            @for (idx of [1, 2, 3, 4]; track idx) {
++              <div class="bar" [class.filled]="strengthScore() >= idx" [class]="'bar level-' + strengthScore()"></div>
++            }
++          </div>
++          <span class="strength-label">Password strength: <strong>{{ strengthLabel() }}</strong></span>
++        </div>
++      }
++
++      @if (confirmPassword().length > 0 && confirmPassword() !== store.password()) {
++        <div class="mismatch">Passwords do not match.</div>
++      }
++
++      <div class="actions">
++        <button mat-stroked-button (click)="back.emit()">
++          <mat-icon>arrow_back</mat-icon> Back
++        </button>
++        <button mat-flat-button color="primary" [disabled]="!canContinue()" (click)="next.emit()">
++          Customize Modules <mat-icon iconPositionEnd>arrow_forward</mat-icon>
++        </button>
++      </div>
++    </div>
++  `,
++  styles: [`
++    .step-body { display: flex; flex-direction: column; gap: 16px; }
++    h2 { margin: 0; font-size: 22px; color: #0f172a; }
++    .lead { margin: 0; color: #475569; font-size: 14px; }
++    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
++    .full { grid-column: 1 / -1; }
++    .strength-box { display: flex; flex-direction: column; gap: 6px; margin-top: -8px; }
++    .bars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
++    .bar { height: 5px; border-radius: 3px; background: #e2e8f0; }
++    .bar.filled.level-1 { background: #ef4444; }
++    .bar.filled.level-2 { background: #f59e0b; }
++    .bar.filled.level-3 { background: #2563eb; }
++    .bar.filled.level-4 { background: #16a34a; }
++    .strength-label { font-size: 12px; color: #475569; }
++    .mismatch { font-size: 12px; color: #dc2626; margin-top: -8px; }
++    .actions { display: flex; justify-content: space-between; margin-top: 8px; }
++  `],
++})
++export class StepAdminAccountComponent {
++  readonly store = inject(OnboardingStore);
++  readonly back = output<void>();
++  readonly next = output<void>();
++
++  readonly hidePassword = signal(true);
++  readonly confirmPassword = signal('');
++
++  readonly strengthScore = computed(() => {
++    const pw = this.store.password();
++    let score = 0;
++    if (pw.length >= 8) score++;
++    if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score++;
++    if (/\d/.test(pw)) score++;
++    if (/[^A-Za-z0-9]/.test(pw) || pw.length >= 12) score++;
++    return score;
++  });
++
++  readonly strengthLabel = computed(() => {
++    switch (this.strengthScore()) {
++      case 4: return 'Strong';
++      case 3: return 'Good';
++      case 2: return 'Fair';
++      default: return 'Weak';
++    }
++  });
++
++  canContinue(): boolean {
++    const d = this.store.draft();
++    const pw = this.store.password();
++    return (
++      d.adminFirstName.trim().length > 0 &&
++      d.adminLastName.trim().length > 0 &&
++      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.adminEmail.trim()) &&
++      pw.length >= 8 &&
++      pw === this.confirmPassword()
++    );
++  }
++}
+diff --git a/client/libs/modules/identity/src/lib/onboarding/components/step-module-picker.component.ts b/client/libs/modules/identity/src/lib/onboarding/components/step-module-picker.component.ts
+new file mode 100644
+index 0000000..d6b7661
+--- /dev/null
++++ b/client/libs/modules/identity/src/lib/onboarding/components/step-module-picker.component.ts
+@@ -0,0 +1,129 @@
++import { Component, computed, inject, output } from '@angular/core';
++import { MatCheckboxModule } from '@angular/material/checkbox';
++import { MatButtonModule } from '@angular/material/button';
++import { MatIconModule } from '@angular/material/icon';
++import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
++import { ModuleCatalogItem } from '../onboarding.service';
++import { OnboardingStore } from '../onboarding.store';
++
++@Component({
++  selector: 'id-step-module-picker',
++  standalone: true,
++  imports: [MatCheckboxModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule],
++  template: `
++    <div class="step-body">
++      <h2>Customize your workspace modules</h2>
++      <p class="lead">Choose a starter preset or toggle individual modules—watch your sidebar preview update live.</p>
++
++      <div class="presets-row">
++        @for (preset of store.config()?.presets ?? []; track preset.id) {
++          <button
++            type="button"
++            class="preset-card"
++            [class.active]="store.draft().activePresetId === preset.id"
++            (click)="store.applyPreset(preset.id)"
++          >
++            <strong>{{ preset.name }}</strong>
++            <span>{{ preset.description }}</span>
++          </button>
++        }
++      </div>
++
++      <div class="categories">
++        @for (group of groupedModules(); track group.category) {
++          <div class="category-block">
++            <div class="category-title">{{ group.category }}</div>
++            <div class="module-grid">
++              @for (mod of group.items; track mod.slug) {
++                <label class="module-card" [class.locked]="mod.isLockedCore" [class.selected]="isSelected(mod)">
++                  <mat-checkbox
++                    [checked]="isSelected(mod)"
++                    [disabled]="mod.isLockedCore"
++                    (change)="store.toggleModule(mod.slug, mod.isLockedCore)"
++                  />
++                  <div class="mod-info">
++                    <div class="mod-name">
++                      {{ mod.name }}
++                      @if (mod.isLockedCore) {
++                        <span class="core-tag">Core</span>
++                      }
++                    </div>
++                    <div class="mod-desc">{{ mod.description }}</div>
++                  </div>
++                </label>
++              }
++            </div>
++          </div>
++        }
++      </div>
++
++      @if (store.error()) {
++        <div class="error-box">{{ store.error() }}</div>
++      }
++
++      <div class="actions">
++        <button mat-stroked-button [disabled]="store.submitting()" (click)="back.emit()">
++          <mat-icon>arrow_back</mat-icon> Back
++        </button>
++        <button
++          mat-flat-button
++          color="primary"
++          [disabled]="store.submitting()"
++          (click)="store.submitRegistration()"
++        >
++          @if (store.submitting()) {
++            <mat-spinner diameter="18" />
++          } @else {
++            Send Activation Key
++            <mat-icon iconPositionEnd>mail</mat-icon>
++          }
++        </button>
++      </div>
++    </div>
++  `,
++  styles: [`
++    .step-body { display: flex; flex-direction: column; gap: 16px; }
++    h2 { margin: 0; font-size: 22px; color: #0f172a; }
++    .lead { margin: 0; color: #475569; font-size: 14px; }
++    .presets-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
++    .preset-card {
++      text-align: left; padding: 12px; border-radius: 8px;
++      border: 1px solid #cbd5e1; background: #fff; cursor: pointer;
++      display: flex; flex-direction: column; gap: 4px;
++    }
++    .preset-card strong { font-size: 13px; color: #0f172a; }
++    .preset-card span { font-size: 11px; color: #64748b; line-height: 1.4; }
++    .preset-card.active { border-color: #2563eb; background: #eff6ff; }
++    .categories { display: flex; flex-direction: column; gap: 14px; max-height: 360px; overflow-y: auto; padding-right: 4px; }
++    .category-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; margin-bottom: 6px; }
++    .module-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
++    .module-card {
++      display: flex; align-items: flex-start; gap: 8px; padding: 10px;
++      border: 1px solid #e2e8f0; border-radius: 8px; cursor: pointer; background: #fff;
++    }
++    .module-card.selected { border-color: #93c5fd; background: #f8fafc; }
++    .module-card.locked { opacity: 0.85; cursor: default; }
++    .mod-name { font-size: 13px; font-weight: 600; color: #0f172a; display: flex; align-items: center; gap: 6px; }
++    .mod-desc { font-size: 11px; color: #64748b; margin-top: 2px; line-height: 1.35; }
++    .core-tag { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: #e2e8f0; color: #334155; }
++    .error-box { background: #fef2f2; color: #991b1b; padding: 10px 14px; border-radius: 6px; font-size: 13px; }
++    .actions { display: flex; justify-content: space-between; margin-top: 8px; }
++  `],
++})
++export class StepModulePickerComponent {
++  readonly store = inject(OnboardingStore);
++  readonly back = output<void>();
++
++  readonly groupedModules = computed(() => {
++    const items = this.store.config()?.modules ?? [];
++    const map = new Map<string, ModuleCatalogItem[]>();
++    for (const item of items) {
++      map.set(item.category, [...(map.get(item.category) ?? []), item]);
++    }
++    return Array.from(map.entries()).map(([category, list]) => ({ category, items: list }));
++  });
++
++  isSelected(mod: ModuleCatalogItem): boolean {
++    return mod.isLockedCore || this.store.draft().selectedModules.includes(mod.slug);
++  }
++}
+diff --git a/client/libs/modules/identity/src/lib/onboarding/components/step-organization.component.ts b/client/libs/modules/identity/src/lib/onboarding/components/step-organization.component.ts
+new file mode 100644
+index 0000000..59a091d
+--- /dev/null
++++ b/client/libs/modules/identity/src/lib/onboarding/components/step-organization.component.ts
+@@ -0,0 +1,219 @@
++import { Component, DestroyRef, inject, output } from '@angular/core';
++import { FormsModule } from '@angular/forms';
++import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
++import { Subject, debounceTime, distinctUntilChanged, switchMap, of } from 'rxjs';
++import { MatFormFieldModule } from '@angular/material/form-field';
++import { MatInputModule } from '@angular/material/input';
++import { MatSelectModule } from '@angular/material/select';
++import { MatButtonModule } from '@angular/material/button';
++import { MatIconModule } from '@angular/material/icon';
++import { OnboardingService } from '../onboarding.service';
++import { OnboardingStore } from '../onboarding.store';
++
++@Component({
++  selector: 'id-step-organization',
++  standalone: true,
++  imports: [
++    FormsModule,
++    MatFormFieldModule,
++    MatInputModule,
++    MatSelectModule,
++    MatButtonModule,
++    MatIconModule,
++  ],
++  template: `
++    <div class="step-body">
++      <h2>Tell us about your organization</h2>
++      <p class="lead">Configure your NGO identity, calendar system, and default currency.</p>
++
++      <div class="form-grid">
++        <mat-form-field appearance="outline" class="full">
++          <mat-label>Organization Name</mat-label>
++          <input
++            matInput
++            [ngModel]="store.draft().organizationName"
++            (ngModelChange)="onOrgNameChange($event)"
++            placeholder="e.g. Hope Ethiopia Development Association"
++            required
++          />
++        </mat-form-field>
++
++        <div class="full">
++          <mat-form-field appearance="outline" class="full">
++            <mat-label>Workspace URL Slug</mat-label>
++            <input
++              matInput
++              [ngModel]="store.draft().slug"
++              (ngModelChange)="onSlugChange($event)"
++              placeholder="hope-ethiopia"
++              required
++            />
++            <span matTextSuffix>.ethelpms.com</span>
++          </mat-form-field>
++          @if (store.checkingSlug()) {
++            <div class="slug-hint">Checking availability...</div>
++          } @else if (store.slugCheck(); as check) {
++            @if (check.available) {
++              <div class="slug-hint ok"><mat-icon>check_circle</mat-icon> {{ check.normalizedSlug }}.ethelpms.com is available</div>
++            } @else {
++              <div class="slug-hint err">
++                <mat-icon>cancel</mat-icon> Already taken.
++                @if (check.suggestions.length > 0) {
++                  <span>Try:</span>
++                  @for (s of check.suggestions; track s) {
++                    <button type="button" class="suggest-btn" (click)="onSlugChange(s)">{{ s }}</button>
++                  }
++                }
++              </div>
++            }
++          }
++        </div>
++
++        <mat-form-field appearance="outline">
++          <mat-label>Organization Type</mat-label>
++          <mat-select
++            [value]="store.draft().organizationType"
++            (selectionChange)="store.patchDraft({ organizationType: $event.value })"
++          >
++            <mat-option value="LocalNGO">Local NGO / CSO</mat-option>
++            <mat-option value="InternationalNGO">International NGO (INGO)</mat-option>
++            <mat-option value="FaithBased">Faith-Based Organization</mat-option>
++            <mat-option value="Foundation">Foundation / Grantmaker</mat-option>
++            <mat-option value="Consortium">Consortium / Network</mat-option>
++          </mat-select>
++        </mat-form-field>
++
++        <mat-form-field appearance="outline">
++          <mat-label>Default Currency</mat-label>
++          <mat-select
++            [value]="store.draft().defaultCurrency"
++            (selectionChange)="store.patchDraft({ defaultCurrency: $event.value })"
++          >
++            <mat-option value="ETB">ETB — Ethiopian Birr</mat-option>
++            <mat-option value="USD">USD — US Dollar</mat-option>
++            <mat-option value="EUR">EUR — Euro</mat-option>
++            <mat-option value="GBP">GBP — British Pound</mat-option>
++          </mat-select>
++        </mat-form-field>
++
++        <div class="full calendar-group">
++          <label class="field-label">Primary Calendar System</label>
++          <div class="cal-cards">
++            <button
++              type="button"
++              class="cal-card"
++              [class.selected]="store.draft().calendarPreference === 0"
++              (click)="store.patchDraft({ calendarPreference: 0 })"
++            >
++              <strong>Ethiopian Calendar (EC)</strong>
++              <span>Dual EC / GC date pickers &amp; reports</span>
++            </button>
++            <button
++              type="button"
++              class="cal-card"
++              [class.selected]="store.draft().calendarPreference === 1"
++              (click)="store.patchDraft({ calendarPreference: 1 })"
++            >
++              <strong>Gregorian Calendar (GC)</strong>
++              <span>Standard international calendar</span>
++            </button>
++          </div>
++        </div>
++      </div>
++
++      <div class="actions">
++        <button
++          mat-flat-button
++          color="primary"
++          [disabled]="!canContinue()"
++          (click)="next.emit()"
++        >
++          Continue to Admin Account
++          <mat-icon iconPositionEnd>arrow_forward</mat-icon>
++        </button>
++      </div>
++    </div>
++  `,
++  styles: [`
++    .step-body { display: flex; flex-direction: column; gap: 16px; }
++    h2 { margin: 0; font-size: 22px; color: #0f172a; }
++    .lead { margin: 0; color: #475569; font-size: 14px; }
++    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
++    .full { grid-column: 1 / -1; width: 100%; }
++    .slug-hint { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-top: -12px; margin-bottom: 6px; flex-wrap: wrap; }
++    .slug-hint mat-icon { font-size: 16px; width: 16px; height: 16px; }
++    .slug-hint.ok { color: #16a34a; }
++    .slug-hint.err { color: #dc2626; }
++    .suggest-btn { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 4px; padding: 2px 6px; font-size: 11px; cursor: pointer; }
++    .field-label { font-size: 12px; font-weight: 600; color: #334155; display: block; margin-bottom: 8px; }
++    .cal-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
++    .cal-card {
++      text-align: left; padding: 12px 14px; border-radius: 8px;
++      border: 1px solid #cbd5e1; background: #fff; cursor: pointer;
++      display: flex; flex-direction: column; gap: 4px;
++    }
++    .cal-card span { font-size: 12px; color: #64748b; }
++    .cal-card.selected { border-color: #2563eb; background: #eff6ff; }
++    .actions { display: flex; justify-content: flex-end; margin-top: 8px; }
++  `],
++})
++export class StepOrganizationComponent {
++  readonly store = inject(OnboardingStore);
++  private readonly api = inject(OnboardingService);
++  private readonly destroyRef = inject(DestroyRef);
++  readonly next = output<void>();
++
++  private readonly slugInput$ = new Subject<string>();
++  private slugManuallyEdited = false;
++
++  constructor() {
++    this.slugInput$
++      .pipe(
++        debounceTime(350),
++        distinctUntilChanged(),
++        switchMap((slug) => {
++          if (!slug || slug.length < 3) {
++            this.store.slugCheck.set(null);
++            return of(null);
++          }
++          this.store.checkingSlug.set(true);
++          return this.api.checkSlug(slug);
++        }),
++        takeUntilDestroyed(this.destroyRef)
++      )
++      .subscribe((res) => {
++        this.store.checkingSlug.set(false);
++        if (res) this.store.slugCheck.set(res);
++      });
++  }
++
++  onOrgNameChange(name: string): void {
++    this.store.patchDraft({ organizationName: name });
++    if (!this.slugManuallyEdited) {
++      const autoSlug = name
++        .toLowerCase()
++        .replace(/[^a-z0-9]+/g, '-')
++        .replace(/^-+|-+$/g, '')
++        .slice(0, 40);
++      this.store.patchDraft({ slug: autoSlug });
++      this.slugInput$.next(autoSlug);
++    }
++  }
++
++  onSlugChange(slug: string): void {
++    this.slugManuallyEdited = true;
++    const clean = slug.toLowerCase().replace(/[^a-z0-9-]/g, '');
++    this.store.patchDraft({ slug: clean });
++    this.slugInput$.next(clean);
++  }
++
++  canContinue(): boolean {
++    const d = this.store.draft();
++    const check = this.store.slugCheck();
++    return (
++      d.organizationName.trim().length >= 2 &&
++      d.slug.trim().length >= 3 &&
++      (check === null || check.available)
++    );
++  }
++}
+diff --git a/client/libs/modules/identity/src/lib/onboarding/components/workspace-preview.component.ts b/client/libs/modules/identity/src/lib/onboarding/components/workspace-preview.component.ts
+new file mode 100644
+index 0000000..603576c
+--- /dev/null
++++ b/client/libs/modules/identity/src/lib/onboarding/components/workspace-preview.component.ts
+@@ -0,0 +1,155 @@
++import { Component, computed, inject } from '@angular/core';
++import { MatIconModule } from '@angular/material/icon';
++import { OnboardingStore } from '../onboarding.store';
++
++@Component({
++  selector: 'id-workspace-preview',
++  standalone: true,
++  imports: [MatIconModule],
++  template: `
++    <div class="rail">
++      <div class="rail-header">
++        <div class="org-avatar">{{ initials() }}</div>
++        <div class="org-meta">
++          <div class="org-name">{{ store.draft().organizationName || 'Your NGO Workspace' }}</div>
++          <div class="org-slug">{{ store.draft().slug || 'your-org' }}.ethelpms.com</div>
++        </div>
++      </div>
++
++      <div class="badges-row">
++        <span class="pill">{{ store.draft().calendarPreference === 0 ? 'Ethiopian (EC)' : 'Gregorian (GC)' }}</span>
++        <span class="pill">{{ store.draft().defaultCurrency }}</span>
++        <span class="pill trial">30-Day Trial</span>
++      </div>
++
++      <div class="preview-title">
++        <span>WORKSPACE SIDEBAR PREVIEW</span>
++        <span class="count">{{ visibleModules().length }} active</span>
++      </div>
++
++      <div class="sidebar-list">
++        @for (mod of visibleModules(); track mod.slug) {
++          <div class="nav-row">
++            <mat-icon class="nav-icon">{{ iconFor(mod.slug) }}</mat-icon>
++            <span>{{ mod.name }}</span>
++          </div>
++        }
++      </div>
++
++      <div class="trust-footer">
++        <div class="trust-item">
++          <mat-icon>verified_user</mat-icon>
++          <span>Isolated multi-tenant PostgreSQL RLS</span>
++        </div>
++        <div class="trust-item">
++          <mat-icon>key</mat-icon>
++          <span>Single-use 15-min Brevo activation key</span>
++        </div>
++      </div>
++    </div>
++  `,
++  styles: [`
++    .rail {
++      background: #1e293b;
++      color: #e2e8f0;
++      height: 100%;
++      padding: 28px 24px;
++      display: flex;
++      flex-direction: column;
++      gap: 20px;
++      box-sizing: border-box;
++    }
++    .rail-header { display: flex; align-items: center; gap: 12px; }
++    .org-avatar {
++      width: 42px; height: 42px; border-radius: 10px;
++      background: #2563eb; color: #fff;
++      display: flex; align-items: center; justify-content: center;
++      font-weight: 700; font-size: 16px; flex-shrink: 0;
++    }
++    .org-name { font-size: 15px; font-weight: 600; color: #f8fafc; }
++    .org-slug { font-size: 12px; color: #94a3b8; }
++    .badges-row { display: flex; gap: 8px; flex-wrap: wrap; }
++    .pill {
++      font-size: 11px; padding: 3px 9px; border-radius: 999px;
++      background: rgba(255, 255, 255, 0.08); color: #cbd5e1;
++    }
++    .pill.trial { background: rgba(37, 99, 235, 0.25); color: #93c5fd; font-weight: 600; }
++    .preview-title {
++      display: flex; justify-content: space-between; align-items: center;
++      font-size: 11px; letter-spacing: 0.06em; color: #94a3b8;
++      border-bottom: 1px solid rgba(255, 255, 255, 0.08); padding-bottom: 8px;
++    }
++    .count { color: #60a5fa; font-weight: 600; }
++    .sidebar-list {
++      flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
++      max-height: 380px;
++    }
++    .nav-row {
++      display: flex; align-items: center; gap: 10px;
++      padding: 7px 10px; border-radius: 6px; font-size: 13px; color: #cbd5e1;
++      background: rgba(255, 255, 255, 0.03);
++      transition: background 180ms ease;
++    }
++    .nav-icon { font-size: 18px; width: 18px; height: 18px; color: #60a5fa; }
++    .trust-footer {
++      border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 14px;
++      display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #94a3b8;
++    }
++    .trust-item { display: flex; align-items: center; gap: 8px; }
++    .trust-item mat-icon { font-size: 16px; width: 16px; height: 16px; color: #34d399; }
++  `],
++})
++export class WorkspacePreviewComponent {
++  readonly store = inject(OnboardingStore);
++
++  readonly initials = computed(() => {
++    const name = this.store.draft().organizationName.trim();
++    if (!name) return 'EP';
++    return name
++      .split(/\s+/)
++      .slice(0, 2)
++      .map((w) => w[0]?.toUpperCase() ?? '')
++      .join('');
++  });
++
++  readonly visibleModules = computed(() => {
++    const selected = new Set(this.store.draft().selectedModules);
++    const catalog = this.store.config()?.modules ?? [];
++    return catalog.filter((m) => m.isLockedCore || selected.has(m.slug));
++  });
++
++  iconFor(slug: string): string {
++    const map: Record<string, string> = {
++      identity: 'manage_accounts',
++      settings: 'settings',
++      notifications: 'notifications',
++      projects: 'folder_special',
++      planning: 'event_note',
++      meal: 'analytics',
++      participants: 'groups',
++      reporting: 'description',
++      'field-ops': 'offline_pin',
++      'fund-accounting': 'account_balance',
++      'cash-bank': 'savings',
++      procurement: 'shopping_cart',
++      assets: 'inventory_2',
++      donors: 'volunteer_activism',
++      partnerships: 'handshake',
++      tasks: 'checklist',
++      risk: 'shield',
++      training: 'school',
++      travel: 'flight_takeoff',
++      documents: 'folder_copy',
++      chat: 'forum',
++      feedback: 'feedback',
++      knowledge: 'menu_book',
++      governance: 'gavel',
++      hr: 'badge',
++      administration: 'apartment',
++      dashboards: 'dashboard',
++      'system-reports': 'summarize',
++      'import-export': 'sync_alt',
++    };
++    return map[slug] ?? 'widgets';
++  }
++}
+diff --git a/client/libs/modules/identity/src/lib/onboarding/onboarding-shell.component.ts b/client/libs/modules/identity/src/lib/onboarding/onboarding-shell.component.ts
+new file mode 100644
+index 0000000..6e29bbf
+--- /dev/null
++++ b/client/libs/modules/identity/src/lib/onboarding/onboarding-shell.component.ts
+@@ -0,0 +1,123 @@
++import { Component, OnInit, inject, signal } from '@angular/core';
++import { ActivatedRoute, RouterLink } from '@angular/router';
++import { MatButtonModule } from '@angular/material/button';
++import { LanguageToggleComponent } from '@ethelpms/shared/ui';
++import { OnboardingStore } from './onboarding.store';
++import { WorkspacePreviewComponent } from './components/workspace-preview.component';
++import { StepOrganizationComponent } from './components/step-organization.component';
++import { StepAdminAccountComponent } from './components/step-admin-account.component';
++import { StepModulePickerComponent } from './components/step-module-picker.component';
++import { StepActivationComponent } from './components/step-activation.component';
++
++@Component({
++  selector: 'id-onboarding-shell',
++  standalone: true,
++  providers: [OnboardingStore],
++  imports: [
++    RouterLink,
++    MatButtonModule,
++    LanguageToggleComponent,
++    WorkspacePreviewComponent,
++    StepOrganizationComponent,
++    StepAdminAccountComponent,
++    StepModulePickerComponent,
++    StepActivationComponent,
++  ],
++  template: `
++    <div class="shell">
++      <header class="top-bar">
++        <div class="brand">
++          <span class="wordmark">EthelPMS</span>
++          <span class="trial-pill">30-Day Free Trial</span>
++        </div>
++        <div class="top-right">
++          <ui-language-toggle />
++          <a mat-button routerLink="/auth/login">Already have a workspace? Sign in</a>
++        </div>
++      </header>
++
++      <div class="split">
++        <main class="left-canvas">
++          <div class="stepper-header">
++            @for (label of stepLabels; track label; let i = $index) {
++              <div class="step-pill" [class.active]="store.step() === i" [class.done]="store.step() > i">
++                <span class="num">{{ i + 1 }}</span>
++                <span class="lbl">{{ label }}</span>
++              </div>
++            }
++          </div>
++
++          <div class="step-container">
++            @switch (store.step()) {
++              @case (0) {
++                <id-step-organization (next)="store.step.set(1)" />
++              }
++              @case (1) {
++                <id-step-admin-account (back)="store.step.set(0)" (next)="store.step.set(2)" />
++              }
++              @case (2) {
++                <id-step-module-picker (back)="store.step.set(1)" />
++              }
++              @case (3) {
++                <id-step-activation [initialKey]="urlActivationKey()" />
++              }
++            }
++          </div>
++        </main>
++
++        <aside class="right-rail">
++          <id-workspace-preview />
++        </aside>
++      </div>
++    </div>
++  `,
++  styles: [`
++    .shell { min-height: 100vh; display: flex; flex-direction: column; background: #ffffff; }
++    .top-bar {
++      height: 60px; padding: 0 24px; border-bottom: 1px solid #e5e7eb;
++      display: flex; align-items: center; justify-content: space-between;
++    }
++    .brand { display: flex; align-items: center; gap: 10px; }
++    .wordmark { font-size: 18px; font-weight: 700; color: #1e293b; }
++    .trial-pill { font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; }
++    .top-right { display: flex; align-items: center; gap: 12px; }
++    .split { flex: 1; display: grid; grid-template-columns: 58% 42%; }
++    .left-canvas { padding: 32px 48px; max-width: 720px; width: 100%; margin: 0 auto; box-sizing: border-box; }
++    .stepper-header { display: flex; gap: 12px; margin-bottom: 28px; flex-wrap: wrap; }
++    .step-pill { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #94a3b8; }
++    .step-pill .num {
++      width: 24px; height: 24px; border-radius: 50%; border: 1px solid #cbd5e1;
++      display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 12px;
++    }
++    .step-pill.active { color: #1e293b; font-weight: 600; }
++    .step-pill.active .num { background: #2563eb; border-color: #2563eb; color: #fff; }
++    .step-pill.done { color: #16a34a; }
++    .step-pill.done .num { background: #16a34a; border-color: #16a34a; color: #fff; }
++    .right-rail { border-left: 1px solid #e5e7eb; }
++    @media (max-width: 1024px) {
++      .split { grid-template-columns: 1fr; }
++      .left-canvas { padding: 24px 20px; }
++      .right-rail { border-left: none; border-top: 1px solid #e5e7eb; }
++    }
++  `],
++})
++export default class OnboardingShellComponent implements OnInit {
++  readonly store = inject(OnboardingStore);
++  private readonly route = inject(ActivatedRoute);
++
++  readonly stepLabels = ['Organization', 'Admin Account', 'Modules', 'Activate'];
++  readonly urlActivationKey = signal<string | null>(null);
++
++  ngOnInit(): void {
++    this.store.loadConfig();
++
++    const params = this.route.snapshot.queryParamMap;
++    const token = params.get('token');
++    const key = params.get('key');
++    if (token) {
++      this.store.registrationToken.set(token);
++      this.urlActivationKey.set(key);
++      this.store.step.set(3);
++    }
++  }
++}
+diff --git a/client/libs/modules/identity/src/lib/onboarding/onboarding.service.ts b/client/libs/modules/identity/src/lib/onboarding/onboarding.service.ts
+new file mode 100644
+index 0000000..8cb815c
+--- /dev/null
++++ b/client/libs/modules/identity/src/lib/onboarding/onboarding.service.ts
+@@ -0,0 +1,125 @@
++import { Injectable, inject } from '@angular/core';
++import { HttpClient, HttpParams } from '@angular/common/http';
++import { Observable } from 'rxjs';
++import { CORE_CONFIG } from '@ethelpms/shared/core';
++
++export interface ModuleCatalogItem {
++  slug: string;
++  name: string;
++  category: string;
++  description: string;
++  isLockedCore: boolean;
++  recommendedDependencies?: string[] | null;
++}
++
++export interface WorkspacePreset {
++  id: string;
++  name: string;
++  description: string;
++  modules: string[];
++}
++
++export interface OnboardingConfig {
++  selfRegistrationEnabled: boolean;
++  defaultTrialDays: number;
++  trialMaxUsers: number;
++  trialMaxProjects: number;
++  activationKeyTtlMinutes: number;
++  modules: ModuleCatalogItem[];
++  presets: WorkspacePreset[];
++}
++
++export interface SlugCheckResult {
++  available: boolean;
++  normalizedSlug: string;
++  suggestions: string[];
++}
++
++export interface RegisterTenantPayload {
++  organizationName: string;
++  slug: string;
++  organizationType: string;
++  countryCode: string;
++  defaultCurrency: string;
++  calendarPreference: number;
++  timezone: string;
++  headOfficeName: string;
++  adminFirstName: string;
++  adminLastName: string;
++  adminEmail: string;
++  adminPhone?: string;
++  adminJobTitle?: string;
++  password: string;
++  selectedModules: string[];
++}
++
++export interface RegisterTenantResponse {
++  registrationToken: string;
++  maskedEmail: string;
++  expiresAtUtc: string;
++  resendAvailableAtUtc: string;
++}
++
++export interface VerifyActivationResponse {
++  tenantId: string;
++  status: string;
++  statusToken: string;
++}
++
++export interface ProvisioningStepStatus {
++  step: string;
++  status: string;
++  completedAt: string | null;
++  message?: string | null;
++}
++
++export interface ProvisioningStatusResponse {
++  status: string;
++  slug: string;
++  trialEndsAt: string | null;
++  steps: ProvisioningStepStatus[];
++  readyToSignIn: boolean;
++}
++
++@Injectable({ providedIn: 'root' })
++export class OnboardingService {
++  private readonly http = inject(HttpClient);
++  private readonly config = inject(CORE_CONFIG);
++
++  private get baseUrl(): string {
++    return `${this.config.apiBaseUrl.replace(/\/$/, '')}/onboarding`;
++  }
++
++  getConfig(): Observable<OnboardingConfig> {
++    return this.http.get<OnboardingConfig>(`${this.baseUrl}/config`);
++  }
++
++  checkSlug(slug: string): Observable<SlugCheckResult> {
++    const params = new HttpParams().set('slug', slug);
++    return this.http.get<SlugCheckResult>(`${this.baseUrl}/check-slug`, { params });
++  }
++
++  register(payload: RegisterTenantPayload): Observable<RegisterTenantResponse> {
++    return this.http.post<RegisterTenantResponse>(`${this.baseUrl}/register`, payload);
++  }
++
++  verifyActivation(registrationToken: string, activationKey: string): Observable<VerifyActivationResponse> {
++    return this.http.post<VerifyActivationResponse>(`${this.baseUrl}/verify-activation`, {
++      registrationToken,
++      activationKey,
++    });
++  }
++
++  resendKey(registrationToken: string): Observable<{ expiresAtUtc: string; resendAvailableAtUtc: string }> {
++    return this.http.post<{ expiresAtUtc: string; resendAvailableAtUtc: string }>(
++      `${this.baseUrl}/resend-key`,
++      { registrationToken }
++    );
++  }
++
++  getStatus(statusToken: string): Observable<ProvisioningStatusResponse> {
++    return this.http.get<ProvisioningStatusResponse>(
++      `${this.baseUrl}/status/${encodeURIComponent(statusToken)}`
++    );
++  }
++}
+diff --git a/client/libs/modules/identity/src/lib/onboarding/onboarding.store.ts b/client/libs/modules/identity/src/lib/onboarding/onboarding.store.ts
+new file mode 100644
+index 0000000..b9bdbbe
+--- /dev/null
++++ b/client/libs/modules/identity/src/lib/onboarding/onboarding.store.ts
+@@ -0,0 +1,173 @@
++import { Injectable, computed, inject, signal } from '@angular/core';
++import {
++  OnboardingConfig,
++  OnboardingService,
++  ProvisioningStatusResponse,
++  RegisterTenantPayload,
++  SlugCheckResult,
++} from './onboarding.service';
++
++export interface OnboardingDraft {
++  organizationName: string;
++  slug: string;
++  organizationType: string;
++  countryCode: string;
++  defaultCurrency: string;
++  calendarPreference: number;
++  timezone: string;
++  headOfficeName: string;
++  adminFirstName: string;
++  adminLastName: string;
++  adminEmail: string;
++  adminPhone: string;
++  adminJobTitle: string;
++  selectedModules: string[];
++  activePresetId: string;
++}
++
++const DRAFT_KEY = 'ethelpms_onboarding_draft_v1';
++
++@Injectable()
++export class OnboardingStore {
++  private readonly api = inject(OnboardingService);
++
++  readonly step = signal<number>(0);
++  readonly config = signal<OnboardingConfig | null>(null);
++  readonly slugCheck = signal<SlugCheckResult | null>(null);
++  readonly checkingSlug = signal<boolean>(false);
++  readonly submitting = signal<boolean>(false);
++  readonly error = signal<string | null>(null);
++
++  readonly registrationToken = signal<string | null>(null);
++  readonly maskedEmail = signal<string | null>(null);
++  readonly expiresAtUtc = signal<string | null>(null);
++  readonly resendAvailableAtUtc = signal<string | null>(null);
++  readonly statusToken = signal<string | null>(null);
++  readonly provisioningStatus = signal<ProvisioningStatusResponse | null>(null);
++
++  // Password is kept ONLY in memory, never in sessionStorage
++  readonly password = signal<string>('');
++
++  readonly draft = signal<OnboardingDraft>(this.loadInitialDraft());
++
++  readonly selectedModuleCount = computed(() => this.draft().selectedModules.length);
++
++  loadConfig(): void {
++    this.api.getConfig().subscribe({
++      next: (cfg) => {
++        this.config.set(cfg);
++        if (this.draft().selectedModules.length === 0) {
++          const full = cfg.presets.find((p) => p.id === 'full-suite') ?? cfg.presets[0];
++          if (full) {
++            this.patchDraft({ selectedModules: [...full.modules], activePresetId: full.id });
++          }
++        }
++      },
++      error: () => this.error.set('Could not load onboarding configuration. Please refresh.'),
++    });
++  }
++
++  patchDraft(partial: Partial<OnboardingDraft>): void {
++    this.draft.update((cur) => {
++      const next = { ...cur, ...partial };
++      try {
++        sessionStorage.setItem(DRAFT_KEY, JSON.stringify(next));
++      } catch {
++        // ignore storage quota errors
++      }
++      return next;
++    });
++  }
++
++  applyPreset(presetId: string): void {
++    const preset = this.config()?.presets.find((p) => p.id === presetId);
++    if (!preset) return;
++    this.patchDraft({ selectedModules: [...preset.modules], activePresetId: preset.id });
++  }
++
++  toggleModule(slug: string, isLockedCore: boolean): void {
++    if (isLockedCore) return;
++    const current = new Set(this.draft().selectedModules);
++    if (current.has(slug)) {
++      current.delete(slug);
++    } else {
++      current.add(slug);
++    }
++    this.patchDraft({ selectedModules: Array.from(current), activePresetId: 'custom' });
++  }
++
++  submitRegistration(): void {
++    const d = this.draft();
++    const payload: RegisterTenantPayload = {
++      organizationName: d.organizationName.trim(),
++      slug: d.slug.trim().toLowerCase(),
++      organizationType: d.organizationType,
++      countryCode: d.countryCode,
++      defaultCurrency: d.defaultCurrency,
++      calendarPreference: d.calendarPreference,
++      timezone: d.timezone,
++      headOfficeName: d.headOfficeName.trim() || 'Head Office',
++      adminFirstName: d.adminFirstName.trim(),
++      adminLastName: d.adminLastName.trim(),
++      adminEmail: d.adminEmail.trim().toLowerCase(),
++      adminPhone: d.adminPhone.trim() || undefined,
++      adminJobTitle: d.adminJobTitle.trim() || undefined,
++      password: this.password(),
++      selectedModules: d.selectedModules,
++    };
++
++    this.submitting.set(true);
++    this.error.set(null);
++    this.api.register(payload).subscribe({
++      next: (res) => {
++        this.registrationToken.set(res.registrationToken);
++        this.maskedEmail.set(res.maskedEmail);
++        this.expiresAtUtc.set(res.expiresAtUtc);
++        this.resendAvailableAtUtc.set(res.resendAvailableAtUtc);
++        this.password.set(''); // Clear password from memory immediately
++        this.submitting.set(false);
++        this.step.set(3);
++      },
++      error: (err) => {
++        this.error.set(err?.error?.message ?? 'Registration failed. Please check your details.');
++        this.submitting.set(false);
++      },
++    });
++  }
++
++  clearDraft(): void {
++    try {
++      sessionStorage.removeItem(DRAFT_KEY);
++    } catch {
++      // ignore
++    }
++  }
++
++  private loadInitialDraft(): OnboardingDraft {
++    const fallback: OnboardingDraft = {
++      organizationName: '',
++      slug: '',
++      organizationType: 'LocalNGO',
++      countryCode: 'ETH',
++      defaultCurrency: 'ETB',
++      calendarPreference: 0,
++      timezone: 'Africa/Addis_Ababa',
++      headOfficeName: 'Head Office',
++      adminFirstName: '',
++      adminLastName: '',
++      adminEmail: '',
++      adminPhone: '',
++      adminJobTitle: '',
++      selectedModules: [],
++      activePresetId: 'full-suite',
++    };
++
++    try {
++      const raw = sessionStorage.getItem(DRAFT_KEY);
++      if (raw) return { ...fallback, ...JSON.parse(raw) };
++    } catch {
++      // ignore invalid JSON
++    }
++    return fallback;
++  }
++}

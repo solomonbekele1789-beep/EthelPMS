@@ -1,0 +1,627 @@
+diff --git a/docs/plans/monitoring/MONITORING-MASTER-PLAN.md b/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
+index 7545a5b..16f34a8 100644
+--- a/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
++++ b/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
+@@ -26,7 +26,7 @@
+ | 4 | Health check infrastructure | [x] | — | Done |
+ | 5 | Incident domain + application layer | [x] | — | Done |
+ | 6 | Monitoring API (controllers + permissions) | [x] | — | Done (seed SuperAdmin perms pending) |
+-| 7 | Notifications integration | [ ] | — | Not started |
++| 7 | Notifications integration | [x] | — | Done |
+ | 8 | Frontend — Angular module scaffold | — | [ ] | Not started |
+ | 9 | Frontend — System Health Overview page | — | [ ] | Not started |
+ | 10 | Frontend — Tenant Health Overview page | — | [ ] | Not started |
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommandHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommandHandler.cs
+index 76bd4b5..9f85d6e 100644
+--- a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommandHandler.cs
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommandHandler.cs
+@@ -1,4 +1,5 @@
+ using MediatR;
++using NGO.PMS.Contracts.IntegrationEvents.Monitoring;
+ using NGO.PMS.Monitoring.Application.Services;
+ using NGO.PMS.SharedKernel.Domain;
+ using NGO.PMS.SharedKernel.Exceptions;
+@@ -9,13 +10,19 @@ public sealed class ResolveIncidentCommandHandler : IRequestHandler<ResolveIncid
+ {
+     private readonly IMonitoringRepository _repository;
+     private readonly ICurrentUserService _currentUser;
++    private readonly IPublisher _publisher;
++    private readonly ISuperAdminRecipientProvider _superAdminProvider;
+ 
+     public ResolveIncidentCommandHandler(
+         IMonitoringRepository repository,
+-        ICurrentUserService currentUser)
++        ICurrentUserService currentUser,
++        IPublisher publisher,
++        ISuperAdminRecipientProvider superAdminProvider)
+     {
+         _repository = repository;
+         _currentUser = currentUser;
++        _publisher = publisher;
++        _superAdminProvider = superAdminProvider;
+     }
+ 
+     public async Task Handle(ResolveIncidentCommand request, CancellationToken cancellationToken)
+@@ -34,5 +41,18 @@ public sealed class ResolveIncidentCommandHandler : IRequestHandler<ResolveIncid
+         }
+ 
+         await _repository.SaveChangesAsync(cancellationToken);
++
++        var recipients = await _superAdminProvider.GetSuperAdminUserIdsAsync(cancellationToken);
++        if (recipients.Count > 0)
++        {
++            await _publisher.Publish(new IncidentResolvedIntegrationEvent
++            {
++                OrganizationId = incident.OrganizationId ?? Guid.Empty,
++                IncidentId = incident.Id,
++                IncidentNumber = incident.IncidentNumber,
++                Title = incident.Title,
++                RecipientUserIds = recipients
++            }, cancellationToken);
++        }
+     }
+ }
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Services/ISuperAdminRecipientProvider.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Services/ISuperAdminRecipientProvider.cs
+new file mode 100644
+index 0000000..30480fe
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Services/ISuperAdminRecipientProvider.cs
+@@ -0,0 +1,6 @@
++namespace NGO.PMS.Monitoring.Application.Services;
++
++public interface ISuperAdminRecipientProvider
++{
++    Task<IReadOnlyList<Guid>> GetSuperAdminUserIdsAsync(CancellationToken ct);
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Entities/Incident.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Entities/Incident.cs
+index d677b30..5dcc942 100644
+--- a/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Entities/Incident.cs
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Entities/Incident.cs
+@@ -1,4 +1,6 @@
+ using NGO.PMS.Monitoring.Domain.Enums;
++using NGO.PMS.Monitoring.Domain.Events;
++using NGO.PMS.SharedKernel.Domain;
+ 
+ namespace NGO.PMS.Monitoring.Domain.Entities;
+ 
+@@ -36,6 +38,10 @@ public class Incident
+     public IReadOnlyCollection<IncidentOccurrence> Occurrences => _occurrences.AsReadOnly();
+     public IReadOnlyCollection<IncidentNote> Notes => _notes.AsReadOnly();
+ 
++    private readonly List<IDomainEvent> _domainEvents = [];
++    public IReadOnlyCollection<IDomainEvent> DomainEvents => _domainEvents.AsReadOnly();
++    public void ClearDomainEvents() => _domainEvents.Clear();
++
+     private Incident() { }
+ 
+     public static Incident Create(
+@@ -55,7 +61,7 @@ public class Incident
+         DateTimeOffset firstOccurrence,
+         Guid? organizationId)
+     {
+-        return new Incident
++        var incident = new Incident
+         {
+             Id = Guid.NewGuid(),
+             Title = title,
+@@ -80,6 +86,19 @@ public class Incident
+             CreatedAt = DateTimeOffset.UtcNow,
+             UpdatedAt = DateTimeOffset.UtcNow
+         };
++
++        incident._domainEvents.Add(new IncidentCreatedDomainEvent(
++            incident.Id, incident.IncidentNumber, incident.Title,
++            incident.Scope, incident.Severity, incident.AffectedTenantCount));
++
++        if (severity == IncidentSeverity.Critical || scope == IncidentScope.Platform)
++        {
++            incident._domainEvents.Add(new CriticalIncidentDetectedDomainEvent(
++                incident.Id, incident.IncidentNumber, incident.Title,
++                incident.Scope, incident.Severity, incident.AffectedTenantCount));
++        }
++
++        return incident;
+     }
+ 
+     public void Acknowledge()
+@@ -105,9 +124,11 @@ public class Incident
+ 
+     public void Resolve()
+     {
++        var now = DateTimeOffset.UtcNow;
+         Status = IncidentStatus.Resolved;
+-        ResolvedAt = DateTimeOffset.UtcNow;
+-        UpdatedAt = DateTimeOffset.UtcNow;
++        ResolvedAt = now;
++        UpdatedAt = now;
++        _domainEvents.Add(new IncidentResolvedDomainEvent(Id, IncidentNumber, Title, now));
+     }
+ 
+     public void Reopen()
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Events/CriticalIncidentDetectedDomainEvent.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Events/CriticalIncidentDetectedDomainEvent.cs
+new file mode 100644
+index 0000000..ee25bc7
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Events/CriticalIncidentDetectedDomainEvent.cs
+@@ -0,0 +1,12 @@
++using NGO.PMS.Monitoring.Domain.Enums;
++using NGO.PMS.SharedKernel.Domain;
++
++namespace NGO.PMS.Monitoring.Domain.Events;
++
++public sealed record CriticalIncidentDetectedDomainEvent(
++    Guid IncidentId,
++    int IncidentNumber,
++    string Title,
++    IncidentScope Scope,
++    IncidentSeverity Severity,
++    int AffectedTenantCount) : IDomainEvent;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Events/IncidentCreatedDomainEvent.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Events/IncidentCreatedDomainEvent.cs
+new file mode 100644
+index 0000000..cedeea4
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Events/IncidentCreatedDomainEvent.cs
+@@ -0,0 +1,12 @@
++using NGO.PMS.Monitoring.Domain.Enums;
++using NGO.PMS.SharedKernel.Domain;
++
++namespace NGO.PMS.Monitoring.Domain.Events;
++
++public sealed record IncidentCreatedDomainEvent(
++    Guid IncidentId,
++    int IncidentNumber,
++    string Title,
++    IncidentScope Scope,
++    IncidentSeverity Severity,
++    int AffectedTenantCount) : IDomainEvent;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Events/IncidentResolvedDomainEvent.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Events/IncidentResolvedDomainEvent.cs
+new file mode 100644
+index 0000000..c8544db
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Domain/Events/IncidentResolvedDomainEvent.cs
+@@ -0,0 +1,9 @@
++using NGO.PMS.SharedKernel.Domain;
++
++namespace NGO.PMS.Monitoring.Domain.Events;
++
++public sealed record IncidentResolvedDomainEvent(
++    Guid IncidentId,
++    int IncidentNumber,
++    string Title,
++    DateTimeOffset ResolvedAt) : IDomainEvent;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs
+index 6939c42..c8d66b2 100644
+--- a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs
+@@ -40,6 +40,7 @@ public static class MonitoringInfrastructureExtensions
+         // Health aggregator
+         services.AddScoped<ISystemHealthAggregator, SystemHealthAggregator>();
+         services.AddScoped<IMonitoringRepository, MonitoringRepository>();
++        services.AddScoped<ISuperAdminRecipientProvider, SuperAdminRecipientProvider>();
+ 
+         // Health checks (extend existing registration)
+         services.AddHealthChecks()
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/CorrelateEventsJob.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/CorrelateEventsJob.cs
+index d5cd4fb..d6e1d7a 100644
+--- a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/CorrelateEventsJob.cs
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/CorrelateEventsJob.cs
+@@ -1,4 +1,6 @@
++using MediatR;
+ using Microsoft.EntityFrameworkCore;
++using NGO.PMS.Contracts.IntegrationEvents.Monitoring;
+ using Microsoft.Extensions.DependencyInjection;
+ using Microsoft.Extensions.Logging;
+ using NGO.PMS.Monitoring.Application.DTOs;
+@@ -30,6 +32,8 @@ public class CorrelateEventsJob
+             await using var scope = _scopeFactory.CreateAsyncScope();
+             var db = scope.ServiceProvider.GetRequiredService<MonitoringDbContext>();
+             var scopeClassifier = scope.ServiceProvider.GetRequiredService<IScopeClassifier>();
++            var publisher = scope.ServiceProvider.GetRequiredService<IPublisher>();
++            var superAdminProvider = scope.ServiceProvider.GetRequiredService<ISuperAdminRecipientProvider>();
+ 
+             var unprocessed = await db.SystemEvents
+                 .Where(e => !e.IsProcessed)
+@@ -90,10 +94,18 @@ public class CorrelateEventsJob
+ 
+                     db.Incidents.Add(existingIncident);
+                     await db.SaveChangesAsync(ct);
+-                }
+ 
+-                foreach (var evt in events)
+-                    existingIncident.RecordOccurrence(evt, distinctTenants.Count);
++                    foreach (var evt in events)
++                        existingIncident.RecordOccurrence(evt, distinctTenants.Count);
++
++                    await PublishIncidentCreatedNotificationsAsync(
++                        existingIncident, publisher, superAdminProvider, ct);
++                }
++                else
++                {
++                    foreach (var evt in events)
++                        existingIncident.RecordOccurrence(evt, distinctTenants.Count);
++                }
+ 
+                 foreach (var evt in events)
+                     evt.MarkProcessed();
+@@ -135,4 +147,45 @@ public class CorrelateEventsJob
+         ErrorMessage = evt.ErrorMessage,
+         OccurredAt = evt.OccurredAt
+     };
++
++    private static async Task PublishIncidentCreatedNotificationsAsync(
++        Incident incident,
++        IPublisher publisher,
++        ISuperAdminRecipientProvider superAdminProvider,
++        CancellationToken ct)
++    {
++        var recipients = await superAdminProvider.GetSuperAdminUserIdsAsync(ct);
++        if (recipients.Count == 0) return;
++
++        var orgId = incident.OrganizationId ?? Guid.Empty;
++
++        if (incident.Severity == IncidentSeverity.Critical || incident.Scope == IncidentScope.Platform)
++        {
++            await publisher.Publish(new CriticalIncidentDetectedIntegrationEvent
++            {
++                OrganizationId = orgId,
++                IncidentId = incident.Id,
++                IncidentNumber = incident.IncidentNumber,
++                Title = incident.Title,
++                Severity = incident.Severity.ToString(),
++                Scope = incident.Scope.ToString(),
++                AffectedTenantCount = incident.AffectedTenantCount,
++                RecipientUserIds = recipients
++            }, ct);
++        }
++        else
++        {
++            await publisher.Publish(new IncidentCreatedIntegrationEvent
++            {
++                OrganizationId = orgId,
++                IncidentId = incident.Id,
++                IncidentNumber = incident.IncidentNumber,
++                Title = incident.Title,
++                Severity = incident.Severity.ToString(),
++                Scope = incident.Scope.ToString(),
++                AffectedTenantCount = incident.AffectedTenantCount,
++                RecipientUserIds = recipients
++            }, ct);
++        }
++    }
+ }
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Persistence/Configurations/IncidentConfiguration.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Persistence/Configurations/IncidentConfiguration.cs
+index caa5de5..9b8c1f6 100644
+--- a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Persistence/Configurations/IncidentConfiguration.cs
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Persistence/Configurations/IncidentConfiguration.cs
+@@ -10,6 +10,7 @@ public class IncidentConfiguration : IEntityTypeConfiguration<Incident>
+     {
+         builder.ToTable("incidents");
+         builder.HasKey(e => e.Id);
++        builder.Ignore(e => e.DomainEvents);
+ 
+         builder.Property(e => e.IncidentNumber)
+             .HasDefaultValueSql("nextval('monitoring.incident_number_seq')")
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Services/SuperAdminRecipientProvider.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Services/SuperAdminRecipientProvider.cs
+new file mode 100644
+index 0000000..183688d
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Services/SuperAdminRecipientProvider.cs
+@@ -0,0 +1,34 @@
++using Microsoft.EntityFrameworkCore;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.Monitoring.Infrastructure.Persistence;
++
++namespace NGO.PMS.Monitoring.Infrastructure.Services;
++
++public sealed class SuperAdminRecipientProvider : ISuperAdminRecipientProvider
++{
++    private readonly MonitoringDbContext _db;
++
++    public SuperAdminRecipientProvider(MonitoringDbContext db) => _db = db;
++
++    public async Task<IReadOnlyList<Guid>> GetSuperAdminUserIdsAsync(CancellationToken ct)
++    {
++        try
++        {
++            var ids = await _db.Database
++                .SqlQuery<Guid>(
++                    $"""
++                    SELECT DISTINCT ur.user_id AS "Value"
++                    FROM identity.user_roles ur
++                    INNER JOIN identity.roles r ON r.id = ur.role_id
++                    WHERE LOWER(r.name) IN ('superadmin', 'platformadmin', 'super_admin')
++                    """)
++                .ToListAsync(ct);
++
++            return ids;
++        }
++        catch
++        {
++            return [];
++        }
++    }
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/CriticalIncidentNotificationHandler.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/CriticalIncidentNotificationHandler.cs
+new file mode 100644
+index 0000000..c9a1932
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/CriticalIncidentNotificationHandler.cs
+@@ -0,0 +1,70 @@
++using MediatR;
++using Microsoft.EntityFrameworkCore;
++using NGO.PMS.Contracts.IntegrationEvents.Monitoring;
++using NGO.PMS.Notifications.Application.Abstractions;
++using NGO.PMS.Notifications.Domain.Entities;
++using NGO.PMS.Notifications.Domain.Enums;
++
++namespace NGO.PMS.Notifications.Application.IntegrationEventHandlers;
++
++/// <summary>
++/// Consumes CriticalIncidentDetectedIntegrationEvent and dispatches an urgent in-app notification
++/// to SuperAdmin users with 15-minute deduplication per incident.
++/// </summary>
++public sealed class CriticalIncidentNotificationHandler
++    : INotificationHandler<CriticalIncidentDetectedIntegrationEvent>
++{
++    private static readonly TimeSpan DeduplicationWindow = TimeSpan.FromMinutes(15);
++    private readonly INotificationsDbContext _db;
++
++    public CriticalIncidentNotificationHandler(INotificationsDbContext db) => _db = db;
++
++    public async Task Handle(CriticalIncidentDetectedIntegrationEvent notification, CancellationToken ct)
++    {
++        if (notification.RecipientUserIds.Count == 0)
++            return;
++
++        var entityId = notification.IncidentId.ToString();
++        var cutoff = DateTimeOffset.UtcNow.Subtract(DeduplicationWindow);
++
++        var alreadySentRecently = await _db.Notifications
++            .AsNoTracking()
++            .AnyAsync(n =>
++                n.EntityType == "Incident" &&
++                n.EntityId == entityId &&
++                n.EventType == MonitoringNotificationTemplates.IncidentCritical &&
++                n.CreatedAt >= cutoff, ct);
++
++        if (alreadySentRecently)
++            return;
++
++        var title = MonitoringNotificationTemplates.IncidentCriticalTitleTemplate
++            .Replace("{title}", notification.Title)
++            .Replace("{affectedTenantCount}", notification.AffectedTenantCount.ToString());
++
++        var body = $"Incident INC-{notification.IncidentNumber:D4} ({notification.Scope}, {notification.Severity}) " +
++                   $"requires immediate attention. {notification.AffectedTenantCount} tenant(s) affected.";
++
++        var actionUrl = $"/system-health/incidents/{notification.IncidentId}";
++
++        foreach (var recipientId in notification.RecipientUserIds.Distinct())
++        {
++            if (recipientId == Guid.Empty) continue;
++
++            var item = Notification.Create(
++                recipientUserId: recipientId,
++                eventType: MonitoringNotificationTemplates.IncidentCritical,
++                title: title,
++                body: body,
++                channel: NotificationChannel.InApp,
++                priority: NotificationPriority.Urgent,
++                actionUrl: actionUrl,
++                entityId: entityId,
++                entityType: "Incident");
++
++            await _db.Notifications.AddAsync(item, ct);
++        }
++
++        await _db.SaveChangesAsync(ct);
++    }
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/IncidentCreatedNotificationHandler.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/IncidentCreatedNotificationHandler.cs
+new file mode 100644
+index 0000000..5ed91e7
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/IncidentCreatedNotificationHandler.cs
+@@ -0,0 +1,75 @@
++using MediatR;
++using Microsoft.EntityFrameworkCore;
++using NGO.PMS.Contracts.IntegrationEvents.Monitoring;
++using NGO.PMS.Notifications.Application.Abstractions;
++using NGO.PMS.Notifications.Domain.Entities;
++using NGO.PMS.Notifications.Domain.Enums;
++
++namespace NGO.PMS.Notifications.Application.IntegrationEventHandlers;
++
++/// <summary>
++/// Consumes IncidentCreatedIntegrationEvent and notifies SuperAdmin users.
++/// Suppresses duplicate notifications for the same open incident within 15 minutes.
++/// </summary>
++public sealed class IncidentCreatedNotificationHandler
++    : INotificationHandler<IncidentCreatedIntegrationEvent>
++{
++    private static readonly TimeSpan DeduplicationWindow = TimeSpan.FromMinutes(15);
++    private readonly INotificationsDbContext _db;
++
++    public IncidentCreatedNotificationHandler(INotificationsDbContext db) => _db = db;
++
++    public async Task Handle(IncidentCreatedIntegrationEvent notification, CancellationToken ct)
++    {
++        if (notification.RecipientUserIds.Count == 0)
++            return;
++
++        var entityId = notification.IncidentId.ToString();
++        var cutoff = DateTimeOffset.UtcNow.Subtract(DeduplicationWindow);
++
++        var alreadySentRecently = await _db.Notifications
++            .AsNoTracking()
++            .AnyAsync(n =>
++                n.EntityType == "Incident" &&
++                n.EntityId == entityId &&
++                n.EventType == MonitoringNotificationTemplates.IncidentCreated &&
++                n.CreatedAt >= cutoff, ct);
++
++        if (alreadySentRecently)
++            return;
++
++        var title = MonitoringNotificationTemplates.IncidentCreatedTitleTemplate
++            .Replace("{severity}", notification.Severity)
++            .Replace("{title}", notification.Title);
++
++        var body = $"Incident INC-{notification.IncidentNumber:D4} ({notification.Scope}) " +
++                   $"detected with severity {notification.Severity}. " +
++                   $"Affected tenants: {notification.AffectedTenantCount}.";
++
++        var priority = string.Equals(notification.Severity, "High", StringComparison.OrdinalIgnoreCase)
++            ? NotificationPriority.High
++            : NotificationPriority.Normal;
++
++        var actionUrl = $"/system-health/incidents/{notification.IncidentId}";
++
++        foreach (var recipientId in notification.RecipientUserIds.Distinct())
++        {
++            if (recipientId == Guid.Empty) continue;
++
++            var item = Notification.Create(
++                recipientUserId: recipientId,
++                eventType: MonitoringNotificationTemplates.IncidentCreated,
++                title: title,
++                body: body,
++                channel: NotificationChannel.InApp,
++                priority: priority,
++                actionUrl: actionUrl,
++                entityId: entityId,
++                entityType: "Incident");
++
++            await _db.Notifications.AddAsync(item, ct);
++        }
++
++        await _db.SaveChangesAsync(ct);
++    }
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/IncidentResolvedNotificationHandler.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/IncidentResolvedNotificationHandler.cs
+new file mode 100644
+index 0000000..5111400
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/IncidentResolvedNotificationHandler.cs
+@@ -0,0 +1,52 @@
++using MediatR;
++using NGO.PMS.Contracts.IntegrationEvents.Monitoring;
++using NGO.PMS.Notifications.Application.Abstractions;
++using NGO.PMS.Notifications.Domain.Entities;
++using NGO.PMS.Notifications.Domain.Enums;
++
++namespace NGO.PMS.Notifications.Application.IntegrationEventHandlers;
++
++/// <summary>
++/// Consumes IncidentResolvedIntegrationEvent and notifies SuperAdmin users.
++/// </summary>
++public sealed class IncidentResolvedNotificationHandler
++    : INotificationHandler<IncidentResolvedIntegrationEvent>
++{
++    private readonly INotificationsDbContext _db;
++
++    public IncidentResolvedNotificationHandler(INotificationsDbContext db) => _db = db;
++
++    public async Task Handle(IncidentResolvedIntegrationEvent notification, CancellationToken ct)
++    {
++        if (notification.RecipientUserIds.Count == 0)
++            return;
++
++        var incidentNumber = $"INC-{notification.IncidentNumber:D4}";
++        var title = MonitoringNotificationTemplates.IncidentResolvedTitleTemplate
++            .Replace("{incidentNumber}", incidentNumber);
++
++        var body = $"Incident {incidentNumber} ("{notification.Title}") has been marked as resolved.";
++        var actionUrl = $"/system-health/incidents/{notification.IncidentId}";
++        var entityId = notification.IncidentId.ToString();
++
++        foreach (var recipientId in notification.RecipientUserIds.Distinct())
++        {
++            if (recipientId == Guid.Empty) continue;
++
++            var item = Notification.Create(
++                recipientUserId: recipientId,
++                eventType: MonitoringNotificationTemplates.IncidentResolved,
++                title: title,
++                body: body,
++                channel: NotificationChannel.InApp,
++                priority: NotificationPriority.Normal,
++                actionUrl: actionUrl,
++                entityId: entityId,
++                entityType: "Incident");
++
++            await _db.Notifications.AddAsync(item, ct);
++        }
++
++        await _db.SaveChangesAsync(ct);
++    }
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/MonitoringNotificationTemplates.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/MonitoringNotificationTemplates.cs
+new file mode 100644
+index 0000000..9568c61
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/MonitoringNotificationTemplates.cs
+@@ -0,0 +1,12 @@
++namespace NGO.PMS.Notifications.Application.IntegrationEventHandlers;
++
++public static class MonitoringNotificationTemplates
++{
++    public const string IncidentCreated = "monitoring.incident.created";
++    public const string IncidentCritical = "monitoring.incident.critical";
++    public const string IncidentResolved = "monitoring.incident.resolved";
++
++    public const string IncidentCreatedTitleTemplate = "New {severity} incident: {title}";
++    public const string IncidentCriticalTitleTemplate = "CRITICAL: {title} — {affectedTenantCount} tenant(s) affected";
++    public const string IncidentResolvedTitleTemplate = "Incident {incidentNumber} resolved";
++}
+diff --git a/src/Shared/NGO.PMS.Contracts/IntegrationEvents/Monitoring/CriticalIncidentDetectedIntegrationEvent.cs b/src/Shared/NGO.PMS.Contracts/IntegrationEvents/Monitoring/CriticalIncidentDetectedIntegrationEvent.cs
+new file mode 100644
+index 0000000..c559fad
+--- /dev/null
++++ b/src/Shared/NGO.PMS.Contracts/IntegrationEvents/Monitoring/CriticalIncidentDetectedIntegrationEvent.cs
+@@ -0,0 +1,12 @@
++namespace NGO.PMS.Contracts.IntegrationEvents.Monitoring;
++
++public sealed record CriticalIncidentDetectedIntegrationEvent : IntegrationEvent
++{
++    public Guid IncidentId { get; init; }
++    public int IncidentNumber { get; init; }
++    public string Title { get; init; } = string.Empty;
++    public string Severity { get; init; } = string.Empty;
++    public string Scope { get; init; } = string.Empty;
++    public int AffectedTenantCount { get; init; }
++    public IReadOnlyList<Guid> RecipientUserIds { get; init; } = [];
++}
+diff --git a/src/Shared/NGO.PMS.Contracts/IntegrationEvents/Monitoring/IncidentCreatedIntegrationEvent.cs b/src/Shared/NGO.PMS.Contracts/IntegrationEvents/Monitoring/IncidentCreatedIntegrationEvent.cs
+new file mode 100644
+index 0000000..3696546
+--- /dev/null
++++ b/src/Shared/NGO.PMS.Contracts/IntegrationEvents/Monitoring/IncidentCreatedIntegrationEvent.cs
+@@ -0,0 +1,12 @@
++namespace NGO.PMS.Contracts.IntegrationEvents.Monitoring;
++
++public sealed record IncidentCreatedIntegrationEvent : IntegrationEvent
++{
++    public Guid IncidentId { get; init; }
++    public int IncidentNumber { get; init; }
++    public string Title { get; init; } = string.Empty;
++    public string Severity { get; init; } = string.Empty;
++    public string Scope { get; init; } = string.Empty;
++    public int AffectedTenantCount { get; init; }
++    public IReadOnlyList<Guid> RecipientUserIds { get; init; } = [];
++}
+diff --git a/src/Shared/NGO.PMS.Contracts/IntegrationEvents/Monitoring/IncidentResolvedIntegrationEvent.cs b/src/Shared/NGO.PMS.Contracts/IntegrationEvents/Monitoring/IncidentResolvedIntegrationEvent.cs
+new file mode 100644
+index 0000000..d8103b0
+--- /dev/null
++++ b/src/Shared/NGO.PMS.Contracts/IntegrationEvents/Monitoring/IncidentResolvedIntegrationEvent.cs
+@@ -0,0 +1,9 @@
++namespace NGO.PMS.Contracts.IntegrationEvents.Monitoring;
++
++public sealed record IncidentResolvedIntegrationEvent : IntegrationEvent
++{
++    public Guid IncidentId { get; init; }
++    public int IncidentNumber { get; init; }
++    public string Title { get; init; } = string.Empty;
++    public IReadOnlyList<Guid> RecipientUserIds { get; init; } = [];
++}

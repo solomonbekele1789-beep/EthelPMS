@@ -1,0 +1,3068 @@
+diff --git a/src/Host/NGO.PMS.API/DbUp/Scripts/0045_onboarding_trial_schema.sql b/src/Host/NGO.PMS.API/DbUp/Scripts/0045_onboarding_trial_schema.sql
+new file mode 100644
+index 0000000..0b13582
+--- /dev/null
++++ b/src/Host/NGO.PMS.API/DbUp/Scripts/0045_onboarding_trial_schema.sql
+@@ -0,0 +1,89 @@
++-- =============================================================
++-- 0045: Tenant Onboarding, Activation Keys & 1-Month Trial Governance
++-- =============================================================
++
++-- 1. Extend platform.tenants with onboarding metadata & trial governance
++ALTER TABLE platform.tenants
++    ADD COLUMN IF NOT EXISTS organization_type      varchar(50)  NOT NULL DEFAULT 'LocalNGO',
++    ADD COLUMN IF NOT EXISTS country_code           varchar(3)   NOT NULL DEFAULT 'ETH',
++    ADD COLUMN IF NOT EXISTS default_currency       varchar(3)   NOT NULL DEFAULT 'ETB',
++    ADD COLUMN IF NOT EXISTS calendar_preference    smallint     NOT NULL DEFAULT 0,
++    ADD COLUMN IF NOT EXISTS head_office_name       varchar(150) NOT NULL DEFAULT 'Head Office',
++    ADD COLUMN IF NOT EXISTS admin_first_name       varchar(100),
++    ADD COLUMN IF NOT EXISTS admin_last_name        varchar(100),
++    ADD COLUMN IF NOT EXISTS admin_phone            varchar(30),
++    ADD COLUMN IF NOT EXISTS admin_job_title        varchar(100),
++    ADD COLUMN IF NOT EXISTS pending_password_hash  text,
++    ADD COLUMN IF NOT EXISTS trial_started_at       timestamptz,
++    ADD COLUMN IF NOT EXISTS trial_ends_at          timestamptz,
++    ADD COLUMN IF NOT EXISTS trial_extended_count   int          NOT NULL DEFAULT 0,
++    ADD COLUMN IF NOT EXISTS trial_lock_mode        varchar(20)  NOT NULL DEFAULT 'ReadOnly',
++    ADD COLUMN IF NOT EXISTS trial_warned_7d_at     timestamptz,
++    ADD COLUMN IF NOT EXISTS trial_warned_2d_at     timestamptz,
++    ADD COLUMN IF NOT EXISTS trial_expired_email_at timestamptz;
++
++-- 2. Single-tenant, one-time, short-lived activation access keys
++CREATE TABLE IF NOT EXISTS platform.tenant_activation_keys (
++    id                uuid          PRIMARY KEY DEFAULT gen_random_uuid(),
++    tenant_id         uuid          NOT NULL REFERENCES platform.tenants(id) ON DELETE CASCADE,
++    key_salt          varchar(64)   NOT NULL,
++    key_hash          varchar(128)  NOT NULL,
++    issued_to_email   varchar(256)  NOT NULL,
++    brevo_message_id  varchar(128),
++    expires_at        timestamptz   NOT NULL,
++    consumed_at       timestamptz,
++    consumed_ip       varchar(45),
++    revoked_at        timestamptz,
++    failed_attempts   int           NOT NULL DEFAULT 0,
++    max_attempts      int           NOT NULL DEFAULT 5,
++    created_at        timestamptz   NOT NULL DEFAULT now()
++);
++
++CREATE INDEX IF NOT EXISTS ix_activation_keys_tenant_active
++    ON platform.tenant_activation_keys (tenant_id)
++    WHERE consumed_at IS NULL AND revoked_at IS NULL;
++
++-- 3. SuperAdmin-controlled Global Onboarding & Trial Policy (singleton row)
++CREATE TABLE IF NOT EXISTS platform.trial_policies (
++    id                         uuid        PRIMARY KEY DEFAULT 'a0000000-0000-4000-8000-000000000001',
++    self_registration_enabled  boolean     NOT NULL DEFAULT true,
++    require_superadmin_review  boolean     NOT NULL DEFAULT false,
++    default_trial_days         int         NOT NULL DEFAULT 30,
++    trial_max_users            int         NOT NULL DEFAULT 25,
++    trial_max_projects         int         NOT NULL DEFAULT 15,
++    trial_max_storage_mb       int         NOT NULL DEFAULT 2048,
++    activation_key_ttl_minutes int         NOT NULL DEFAULT 15,
++    default_lock_mode          varchar(20) NOT NULL DEFAULT 'ReadOnly',
++    allowed_trial_modules      text[]      NOT NULL,
++    updated_at                 timestamptz NOT NULL DEFAULT now(),
++    updated_by                 varchar(128)
++);
++
++INSERT INTO platform.trial_policies (
++    id, self_registration_enabled, require_superadmin_review,
++    default_trial_days, trial_max_users, trial_max_projects, trial_max_storage_mb,
++    activation_key_ttl_minutes, default_lock_mode, allowed_trial_modules
++)
++VALUES (
++    'a0000000-0000-4000-8000-000000000001',
++    true, false, 30, 25, 15, 2048, 15, 'ReadOnly',
++    ARRAY[
++        'identity', 'settings', 'notifications',
++        'projects', 'planning', 'meal', 'participants', 'reporting', 'field-ops',
++        'fund-accounting', 'cash-bank', 'procurement', 'assets', 'donors', 'partnerships',
++        'tasks', 'risk', 'training', 'travel', 'documents', 'chat', 'feedback',
++        'knowledge', 'governance', 'hr', 'administration',
++        'dashboards', 'system-reports', 'import-export'
++    ]
++)
++ON CONFLICT (id) DO NOTHING;
++
++-- 4. Grant DML on platform tables to app role (idempotent)
++DO $$ BEGIN
++  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'ethelpms_app') THEN
++    GRANT SELECT, INSERT, UPDATE, DELETE
++      ON ALL TABLES IN SCHEMA platform TO ethelpms_app;
++    GRANT USAGE, SELECT
++      ON ALL SEQUENCES IN SCHEMA platform TO ethelpms_app;
++  END IF;
++END $$;
+diff --git a/src/Host/NGO.PMS.API/Middleware/ModuleAccessMiddleware.cs b/src/Host/NGO.PMS.API/Middleware/ModuleAccessMiddleware.cs
+index 897f3be..a53de19 100644
+--- a/src/Host/NGO.PMS.API/Middleware/ModuleAccessMiddleware.cs
++++ b/src/Host/NGO.PMS.API/Middleware/ModuleAccessMiddleware.cs
+@@ -59,6 +59,12 @@ public sealed class ModuleAccessMiddleware(RequestDelegate next)
+         ["partnerships"] = "partnerships",
+         ["system-reports"] = "system-reports",
+         ["import-export"] = "import-export",
++        ["cash-bank"] = "cash-bank",
++        ["governance"] = "governance",
++        ["hr"] = "hr",
++        ["administration"] = "administration",
++        ["travel"] = "travel",
++        ["field-ops"] = "field-ops",
+     };
+ 
+     internal static IReadOnlyCollection<string> AllModuleNames =>
+diff --git a/src/Host/NGO.PMS.API/Middleware/TenantContextMiddleware.cs b/src/Host/NGO.PMS.API/Middleware/TenantContextMiddleware.cs
+index 2c782e6..c15015e 100644
+--- a/src/Host/NGO.PMS.API/Middleware/TenantContextMiddleware.cs
++++ b/src/Host/NGO.PMS.API/Middleware/TenantContextMiddleware.cs
+@@ -1,39 +1,65 @@
+-using NGO.PMS.SharedKernel.MultiTenancy;
+-
+-namespace NGO.PMS.API.Middleware;
+-
+-/// <summary>
+-/// Validates that the resolved tenant is active before allowing request execution.
+-/// PostgreSQL RLS context ('app.current_org_id') is applied per-connection by TenantConnectionInterceptor.
+-/// </summary>
+-public sealed class TenantContextMiddleware(RequestDelegate next)
+-{
+-    public async Task InvokeAsync(HttpContext context)
+-    {
+-        var path = context.Request.Path.Value?.ToLowerInvariant() ?? string.Empty;
+-
+-        // Always allow health, auth, and platform-admin endpoints
+-        if (!path.StartsWith("/api/v1/auth") &&
+-            !path.StartsWith("/api/v1/platform") &&
+-            !path.StartsWith("/health"))
+-        {
+-            var tenantAccessor = context.RequestServices.GetService<ITenantContextAccessor>();
+-            var tenant = tenantAccessor?.CurrentTenant;
+-
+-            if (tenant is not null && !tenant.IsActive)
+-            {
+-                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+-                context.Response.ContentType = "application/json";
+-                await context.Response.WriteAsJsonAsync(new
+-                {
+-                    success = false,
+-                    code = "TENANT_SUSPENDED",
+-                    message = "This organization account is currently suspended or inactive."
+-                });
+-                return;
+-            }
+-        }
+-
+-        await next(context);
+-    }
+-}
++using NGO.PMS.SharedKernel.MultiTenancy;
++
++namespace NGO.PMS.API.Middleware;
++
++/// <summary>
++/// Validates that the resolved tenant is active (or in valid Trial / ReadOnly TrialExpired mode)
++/// before allowing request execution.
++/// </summary>
++public sealed class TenantContextMiddleware(RequestDelegate next)
++{
++    public async Task InvokeAsync(HttpContext context)
++    {
++        var path = context.Request.Path.Value?.ToLowerInvariant() ?? string.Empty;
++
++        // Always allow health, auth, public onboarding, and platform-admin endpoints
++        if (!path.StartsWith("/api/v1/auth") &&
++            !path.StartsWith("/api/v1/onboarding") &&
++            !path.StartsWith("/api/v1/platform") &&
++            !path.StartsWith("/health"))
++        {
++            var tenantAccessor = context.RequestServices.GetService<ITenantContextAccessor>();
++            var tenant = tenantAccessor?.CurrentTenant;
++
++            if (tenant is not null)
++            {
++                if (string.Equals(tenant.Status, "TrialExpired", StringComparison.OrdinalIgnoreCase))
++                {
++                    var isReadOnly = string.Equals(tenant.TrialLockMode, "ReadOnly", StringComparison.OrdinalIgnoreCase);
++                    var isSafeMethod = HttpMethods.IsGet(context.Request.Method)
++                        || HttpMethods.IsHead(context.Request.Method)
++                        || HttpMethods.IsOptions(context.Request.Method);
++
++                    if (!isReadOnly || !isSafeMethod)
++                    {
++                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
++                        context.Response.ContentType = "application/json";
++                        await context.Response.WriteAsJsonAsync(new
++                        {
++                            success = false,
++                            code = isReadOnly ? "TRIAL_EXPIRED_READONLY" : "TRIAL_EXPIRED",
++                            message = isReadOnly
++                                ? "Your 30-day free trial has ended. Workspace is currently in read-only mode."
++                                : "Your 30-day free trial has expired. Please contact support to activate your subscription."
++                        });
++                        return;
++                    }
++                }
++                else if (!tenant.IsActive)
++                {
++                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
++                    context.Response.ContentType = "application/json";
++                    await context.Response.WriteAsJsonAsync(new
++                    {
++                        success = false,
++                        code = "TENANT_SUSPENDED",
++                        message = "This organization account is currently suspended or inactive."
++                    });
++                    return;
++                }
++            }
++        }
++
++        await next(context);
++    }
++}
+diff --git a/src/Host/NGO.PMS.API/Middleware/TenantResolutionMiddleware.cs b/src/Host/NGO.PMS.API/Middleware/TenantResolutionMiddleware.cs
+index e8223da..fc3f9e7 100644
+--- a/src/Host/NGO.PMS.API/Middleware/TenantResolutionMiddleware.cs
++++ b/src/Host/NGO.PMS.API/Middleware/TenantResolutionMiddleware.cs
+@@ -1,102 +1,112 @@
+-using Dapper;
+-using Microsoft.Extensions.Caching.Memory;
+-using NGO.PMS.SharedKernel.MultiTenancy;
+-using Npgsql;
+-
+-namespace NGO.PMS.API.Middleware;
+-
+-/// <summary>
+-/// Resolves the current tenant from JWT 'tenant_id' (or 'org_id') claim by querying
+-/// platform.tenants and platform.tenant_modules (cached in IMemoryCache for 2 minutes).
+-/// </summary>
+-public sealed class TenantResolutionMiddleware(RequestDelegate next)
+-{
+-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
+-
+-    public async Task InvokeAsync(HttpContext context)
+-    {
+-        var tenantAccessor = context.RequestServices.GetRequiredService<ITenantContextAccessor>();
+-        var tenantClaim = context.User.FindFirst("tenant_id") ?? context.User.FindFirst("org_id");
+-
+-        if (tenantClaim?.Value is not null && Guid.TryParse(tenantClaim.Value, out var tenantId))
+-        {
+-            var cache = context.RequestServices.GetRequiredService<IMemoryCache>();
+-            var config = context.RequestServices.GetRequiredService<IConfiguration>();
+-            var env = context.RequestServices.GetRequiredService<IHostEnvironment>();
+-            var logger = context.RequestServices.GetRequiredService<ILogger<TenantResolutionMiddleware>>();
+-
+-            var cacheKey = $"tenant:info:{tenantId}";
+-            var tenantInfo = await cache.GetOrCreateAsync(cacheKey, async entry =>
+-            {
+-                entry.AbsoluteExpirationRelativeToNow = CacheTtl;
+-                var connStr = config.GetConnectionString("DefaultConnection");
+-                if (!string.IsNullOrWhiteSpace(connStr))
+-                {
+-                    try
+-                    {
+-                        await using var conn = new NpgsqlConnection(connStr);
+-                        var row = await conn.QueryFirstOrDefaultAsync<TenantRow>(
+-                            """
+-                            SELECT id, slug, name, status, connection_string, max_users, max_projects
+-                            FROM platform.tenants
+-                            WHERE id = @Id AND is_deleted = false
+-                            """,
+-                            new { Id = tenantId });
+-
+-                        if (row is not null)
+-                        {
+-                            var modules = (await conn.QueryAsync<string>(
+-                                """
+-                                SELECT module_name
+-                                FROM platform.tenant_modules
+-                                WHERE tenant_id = @Id AND is_enabled = true
+-                                """,
+-                                new { Id = tenantId })).ToList();
+-
+-                            return new EthelTenantInfo
+-                            {
+-                                Id = row.Id.ToString(),
+-                                Identifier = row.Slug,
+-                                Name = row.Name,
+-                                ConnectionString = row.ConnectionString,
+-                                IsActive = string.Equals(row.Status, "Active", StringComparison.OrdinalIgnoreCase),
+-                                MaxUsers = row.MaxUsers,
+-                                MaxProjects = row.MaxProjects,
+-                                EnabledModules = modules
+-                            };
+-                        }
+-                    }
+-                    catch (Exception ex)
+-                    {
+-                        logger.LogWarning(ex, "DB tenant resolution failed for {TenantId}; using fallback.", tenantId);
+-                    }
+-                }
+-
+-                // Fallback for development seeded org not yet in platform.tenants
+-                return new EthelTenantInfo
+-                {
+-                    Id = tenantId.ToString(),
+-                    Identifier = tenantId.ToString(),
+-                    IsActive = true,
+-                    SubscriptionTier = env.IsDevelopment() ? "enterprise" : "free",
+-                    EnabledModules = env.IsDevelopment()
+-                        ? [.. ModuleAccessMiddleware.AllModuleNames]
+-                        : ["identity", "projects", "reporting"]
+-                };
+-            });
+-
+-            tenantAccessor.CurrentTenant = tenantInfo;
+-        }
+-
+-        await next(context);
+-    }
+-
+-    private sealed record TenantRow(
+-        Guid Id,
+-        string Slug,
+-        string Name,
+-        string Status,
+-        string? ConnectionString,
+-        int MaxUsers,
+-        int MaxProjects);
+-}
++using Dapper;
++using Microsoft.Extensions.Caching.Memory;
++using NGO.PMS.SharedKernel.MultiTenancy;
++using Npgsql;
++
++namespace NGO.PMS.API.Middleware;
++
++/// <summary>
++/// Resolves the current tenant from JWT 'tenant_id' (or 'org_id') claim by querying
++/// platform.tenants and platform.tenant_modules (cached in IMemoryCache for 2 minutes).
++/// </summary>
++public sealed class TenantResolutionMiddleware(RequestDelegate next)
++{
++    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
++
++    public async Task InvokeAsync(HttpContext context)
++    {
++        var tenantAccessor = context.RequestServices.GetRequiredService<ITenantContextAccessor>();
++        var tenantClaim = context.User.FindFirst("tenant_id") ?? context.User.FindFirst("org_id");
++
++        if (tenantClaim?.Value is not null && Guid.TryParse(tenantClaim.Value, out var tenantId))
++        {
++            var cache = context.RequestServices.GetRequiredService<IMemoryCache>();
++            var config = context.RequestServices.GetRequiredService<IConfiguration>();
++            var env = context.RequestServices.GetRequiredService<IHostEnvironment>();
++            var logger = context.RequestServices.GetRequiredService<ILogger<TenantResolutionMiddleware>>();
++
++            var cacheKey = $"tenant:info:{tenantId}";
++            var tenantInfo = await cache.GetOrCreateAsync(cacheKey, async entry =>
++            {
++                entry.AbsoluteExpirationRelativeToNow = CacheTtl;
++                var connStr = config.GetConnectionString("DefaultConnection");
++                if (!string.IsNullOrWhiteSpace(connStr))
++                {
++                    try
++                    {
++                        await using var conn = new NpgsqlConnection(connStr);
++                        var row = await conn.QueryFirstOrDefaultAsync<TenantRow>(
++                            """
++                            SELECT id, slug, name, status, connection_string, max_users, max_projects,
++                                   trial_ends_at AS TrialEndsAt, COALESCE(trial_lock_mode, 'ReadOnly') AS TrialLockMode
++                            FROM platform.tenants
++                            WHERE id = @Id AND is_deleted = false
++                            """,
++                            new { Id = tenantId });
++
++                        if (row is not null)
++                        {
++                            var modules = (await conn.QueryAsync<string>(
++                                """
++                                SELECT module_name
++                                FROM platform.tenant_modules
++                                WHERE tenant_id = @Id AND is_enabled = true
++                                """,
++                                new { Id = tenantId })).ToList();
++
++                            var isActive = string.Equals(row.Status, "Active", StringComparison.OrdinalIgnoreCase)
++                                || string.Equals(row.Status, "Trial", StringComparison.OrdinalIgnoreCase);
++
++                            return new EthelTenantInfo
++                            {
++                                Id = row.Id.ToString(),
++                                Identifier = row.Slug,
++                                Name = row.Name,
++                                ConnectionString = row.ConnectionString,
++                                Status = row.Status,
++                                IsActive = isActive,
++                                TrialEndsAt = row.TrialEndsAt,
++                                TrialLockMode = row.TrialLockMode,
++                                MaxUsers = row.MaxUsers,
++                                MaxProjects = row.MaxProjects,
++                                EnabledModules = modules
++                            };
++                        }
++                    }
++                    catch (Exception ex)
++                    {
++                        logger.LogWarning(ex, "DB tenant resolution failed for {TenantId}; using fallback.", tenantId);
++                    }
++                }
++
++                // Fallback for development seeded org not yet in platform.tenants
++                return new EthelTenantInfo
++                {
++                    Id = tenantId.ToString(),
++                    Identifier = tenantId.ToString(),
++                    Status = "Active",
++                    IsActive = true,
++                    SubscriptionTier = env.IsDevelopment() ? "enterprise" : "free",
++                    EnabledModules = env.IsDevelopment()
++                        ? [.. ModuleAccessMiddleware.AllModuleNames]
++                        : ["identity", "projects", "reporting"]
++                };
++            });
++
++            tenantAccessor.CurrentTenant = tenantInfo;
++        }
++
++        await next(context);
++    }
++
++    private sealed record TenantRow(
++        Guid Id,
++        string Slug,
++        string Name,
++        string Status,
++        string? ConnectionString,
++        int MaxUsers,
++        int MaxProjects,
++        DateTimeOffset? TrialEndsAt,
++        string TrialLockMode);
++}
+diff --git a/src/Host/NGO.PMS.API/Program.cs b/src/Host/NGO.PMS.API/Program.cs
+index cc38d7c..424cefd 100644
+--- a/src/Host/NGO.PMS.API/Program.cs
++++ b/src/Host/NGO.PMS.API/Program.cs
+@@ -240,6 +240,17 @@ builder.Services.AddRateLimiter(options =>
+                 QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                 QueueLimit = 0
+             }));
++
++    options.AddPolicy("onboarding", httpContext =>
++        RateLimitPartition.GetFixedWindowLimiter(
++            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
++            factory: _ => new FixedWindowRateLimiterOptions
++            {
++                PermitLimit = 5,
++                Window = TimeSpan.FromMinutes(1),
++                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
++                QueueLimit = 0
++            }));
+ });
+ 
+ // ── Antiforgery (XSRF token for HttpOnly cookie auth) ───
+@@ -638,6 +649,16 @@ try
+         "monitoring-purge-events",
+         job => job.ExecuteAsync(CancellationToken.None),
+         Cron.Daily(4));
++
++    RecurringJob.AddOrUpdate<NGO.PMS.PlatformAdmin.Infrastructure.Jobs.TrialExpirationJob>(
++        "platform-trial-expiration",
++        job => job.ExecuteAsync(CancellationToken.None),
++        Cron.Daily(1));
++
++    RecurringJob.AddOrUpdate<NGO.PMS.PlatformAdmin.Infrastructure.Jobs.PurgeAbandonedRegistrationsJob>(
++        "platform-purge-abandoned-onboarding",
++        job => job.ExecuteAsync(CancellationToken.None),
++        Cron.Daily(3, 30));
+ }
+ catch (Exception ex) when (ex is Hangfire.PostgreSql.PostgreSqlDistributedLockException
+                                or Npgsql.NpgsqlException
+diff --git a/src/Host/NGO.PMS.API/appsettings.json b/src/Host/NGO.PMS.API/appsettings.json
+index 0ce4950..4a54472 100644
+--- a/src/Host/NGO.PMS.API/appsettings.json
++++ b/src/Host/NGO.PMS.API/appsettings.json
+@@ -34,6 +34,14 @@
+     "SecretKey": ""
+   },
+ 
++  "BrevoSettings": {
++    "ApiKey": "",
++    "BaseUrl": "https://api.brevo.com/v3",
++    "SenderEmail": "onboarding@ethelpms.com",
++    "SenderName": "EthelPMS Workspace",
++    "ReplyToEmail": "support@ethelpms.com"
++  },
++
+   "EmailSettings": {
+     "SmtpHost": "",
+     "SmtpPort": 587,
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/OnboardingController.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/OnboardingController.cs
+new file mode 100644
+index 0000000..88cc2e4
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/OnboardingController.cs
+@@ -0,0 +1,385 @@
++using System.Text.RegularExpressions;
++using Dapper;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.AspNetCore.RateLimiting;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.Configuration;
++using NGO.PMS.PlatformAdmin.Application;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++using NGO.PMS.PlatformAdmin.Domain.Constants;
++using NGO.PMS.PlatformAdmin.Domain.Entities;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.API.Controllers;
++
++[ApiController]
++[Route("api/v1/onboarding")]
++[AllowAnonymous]
++[EnableRateLimiting("onboarding")]
++public sealed partial class OnboardingController : ControllerBase
++{
++    private static readonly HashSet<string> ReservedSlugs = new(StringComparer.OrdinalIgnoreCase)
++    {
++        "admin", "api", "app", "auth", "console", "health", "login", "onboarding",
++        "platform", "register", "signup", "support", "system", "www"
++    };
++
++    private static readonly Guid DefaultFreePackageId = Guid.Parse("b0000000-0000-4000-8000-000000000001");
++
++    private readonly IPlatformDbContext _db;
++    private readonly IActivationKeyService _keyService;
++    private readonly IBrevoEmailClient _brevo;
++    private readonly ITenantProvisioningService _provisioning;
++    private readonly IConfiguration _config;
++
++    public OnboardingController(
++        IPlatformDbContext db,
++        IActivationKeyService keyService,
++        IBrevoEmailClient brevo,
++        ITenantProvisioningService provisioning,
++        IConfiguration config)
++    {
++        _db = db;
++        _keyService = keyService;
++        _brevo = brevo;
++        _provisioning = provisioning;
++        _config = config;
++    }
++
++    [HttpGet("config")]
++    public async Task<IActionResult> GetConfig(CancellationToken ct)
++    {
++        var policy = await _db.TrialPolicies.AsNoTracking().FirstOrDefaultAsync(ct)
++            ?? TrialPolicy.CreateDefault();
++
++        var allowedSet = policy.AllowedTrialModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
++        var modules = PlatformModules.Catalog
++            .Where(m => m.IsLockedCore || allowedSet.Contains(m.Slug))
++            .ToList();
++
++        return Ok(new
++        {
++            selfRegistrationEnabled = policy.SelfRegistrationEnabled,
++            defaultTrialDays = policy.DefaultTrialDays,
++            trialMaxUsers = policy.TrialMaxUsers,
++            trialMaxProjects = policy.TrialMaxProjects,
++            activationKeyTtlMinutes = policy.ActivationKeyTtlMinutes,
++            modules,
++            presets = PlatformModules.Presets
++        });
++    }
++
++    [HttpGet("check-slug")]
++    public async Task<IActionResult> CheckSlug([FromQuery] string slug, CancellationToken ct)
++    {
++        var normalized = NormalizeSlug(slug);
++        if (normalized.Length < 3)
++        {
++            return Ok(new
++            {
++                available = false,
++                normalizedSlug = normalized,
++                suggestions = Array.Empty<string>()
++            });
++        }
++
++        var available = await IsSlugAvailableAsync(normalized, ct);
++        var suggestions = available
++            ? Array.Empty<string>()
++            : new[] { $"{normalized}-et", $"{normalized}-ngo", $"{normalized}-{DateTime.UtcNow.Year}" };
++
++        return Ok(new { available, normalizedSlug = normalized, suggestions });
++    }
++
++    [HttpPost("register")]
++    public async Task<IActionResult> Register([FromBody] RegisterTenantRequest request, CancellationToken ct)
++    {
++        var policy = await _db.TrialPolicies.AsNoTracking().FirstOrDefaultAsync(ct)
++            ?? TrialPolicy.CreateDefault();
++
++        if (!policy.SelfRegistrationEnabled)
++            return StatusCode(403, new { code = "SELF_REGISTRATION_DISABLED", message = "Self-service registration is currently paused." });
++
++        var normalizedSlug = NormalizeSlug(request.Slug);
++        if (normalizedSlug.Length < 3 || normalizedSlug.Length > 50)
++            return BadRequest(new { code = "INVALID_SLUG", message = "Workspace slug must be 3–50 lowercase letters, numbers, or hyphens." });
++
++        if (!await IsSlugAvailableAsync(normalizedSlug, ct))
++            return Conflict(new { code = "SLUG_TAKEN", message = $"Workspace URL '{normalizedSlug}' is already in use." });
++
++        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 8)
++            return BadRequest(new { code = "WEAK_PASSWORD", message = "Password must be at least 8 characters long." });
++
++        var email = request.AdminEmail.Trim().ToLowerInvariant();
++        if (await IsEmailRegisteredAsync(email, ct))
++            return Conflict(new { code = "EMAIL_EXISTS", message = "An account with this email address already exists." });
++
++        var packageId = await _db.SubscriptionPackages
++            .AsNoTracking()
++            .OrderBy(p => p.PriceMonthlyUsd)
++            .Select(p => p.Id)
++            .FirstOrDefaultAsync(ct);
++        if (packageId == Guid.Empty) packageId = DefaultFreePackageId;
++
++        var passwordHash = _keyService.HashPassword(request.Password);
++        var tenant = PlatformTenant.CreateSelfRegistered(
++            name: request.OrganizationName,
++            slug: normalizedSlug,
++            organizationType: request.OrganizationType ?? "LocalNGO",
++            countryCode: request.CountryCode ?? "ETH",
++            defaultCurrency: request.DefaultCurrency ?? "ETB",
++            calendarPreference: request.CalendarPreference,
++            timezone: request.Timezone ?? "Africa/Addis_Ababa",
++            headOfficeName: request.HeadOfficeName ?? "Head Office",
++            adminFirstName: request.AdminFirstName,
++            adminLastName: request.AdminLastName,
++            adminEmail: email,
++            adminPhone: request.AdminPhone,
++            adminJobTitle: request.AdminJobTitle,
++            passwordHash: passwordHash,
++            defaultPackageId: packageId,
++            trialMaxUsers: policy.TrialMaxUsers,
++            trialMaxProjects: policy.TrialMaxProjects,
++            defaultLockMode: policy.DefaultLockMode);
++
++        _db.Tenants.Add(tenant);
++
++        // Save selected modules + locked core modules
++        var allowedSet = policy.AllowedTrialModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
++        var chosenModules = (request.SelectedModules ?? [])
++            .Where(m => PlatformModules.IsValid(m) && allowedSet.Contains(m))
++            .Concat(PlatformModules.CoreLocked)
++            .Distinct(StringComparer.OrdinalIgnoreCase)
++            .ToList();
++
++        foreach (var mod in chosenModules)
++        {
++            _db.TenantModules.Add(new TenantModule
++            {
++                TenantId = tenant.Id,
++                ModuleName = mod,
++                IsEnabled = true,
++                EnabledAt = DateTimeOffset.UtcNow
++            });
++        }
++
++        await _db.SaveChangesAsync(ct);
++
++        var issued = await _keyService.IssueKeyAsync(tenant.Id, email, policy.ActivationKeyTtlMinutes, ct);
++        var registrationToken = _keyService.CreateSignedToken(tenant.Id, "register", TimeSpan.FromHours(24));
++
++        var frontendOrigin = _config.GetSection("Cors:AllowedOrigins").Get<string[]>()?.FirstOrDefault()
++            ?? "http://localhost:4200";
++        var activationUrl = $"{frontendOrigin.TrimEnd('/')}/onboarding?token={Uri.EscapeDataString(registrationToken)}&key={Uri.EscapeDataString(issued.PlaintextKey)}";
++
++        var messageId = await _brevo.SendActivationKeyEmailAsync(
++            email,
++            $"{request.AdminFirstName} {request.AdminLastName}".Trim(),
++            tenant.Name,
++            issued.PlaintextKey,
++            activationUrl,
++            policy.ActivationKeyTtlMinutes,
++            ct);
++
++        if (!string.IsNullOrEmpty(messageId))
++        {
++            var keyEntity = await _db.ActivationKeys.FirstOrDefaultAsync(k => k.Id == issued.KeyId, ct);
++            keyEntity?.SetBrevoMessageId(messageId);
++            await _db.SaveChangesAsync(ct);
++        }
++
++        return StatusCode(201, new
++        {
++            registrationToken,
++            maskedEmail = MaskEmail(email),
++            expiresAtUtc = issued.ExpiresAtUtc,
++            resendAvailableAtUtc = issued.ResendAvailableAtUtc
++        });
++    }
++
++    [HttpPost("verify-activation")]
++    public async Task<IActionResult> VerifyActivation([FromBody] VerifyActivationRequest request, CancellationToken ct)
++    {
++        if (!_keyService.TryValidateSignedToken(request.RegistrationToken, "register", out var tenantId))
++            return BadRequest(new { code = "INVALID_REGISTRATION_TOKEN", message = "Registration session is invalid or expired." });
++
++        var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString();
++        var result = await _keyService.VerifyAndConsumeAsync(tenantId, request.ActivationKey, remoteIp, ct);
++        if (!result.Success)
++        {
++            var statusCode = result.ErrorCode is "ACTIVATION_KEY_EXPIRED" or "KEY_REVOKED_MAX_ATTEMPTS"
++                ? StatusCodes.Status410Gone
++                : StatusCodes.Status400BadRequest;
++            return StatusCode(statusCode, new { code = result.ErrorCode, message = result.ErrorMessage });
++        }
++
++        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == tenantId, ct);
++        if (tenant is null)
++            return NotFound(new { code = "TENANT_NOT_FOUND", message = "Tenant registration not found." });
++
++        tenant.StartProvisioning();
++        await _db.SaveChangesAsync(ct);
++
++        await _provisioning.ProvisionAsync(tenantId, ct);
++
++        var statusToken = _keyService.CreateSignedToken(tenantId, "status", TimeSpan.FromHours(1));
++        return Ok(new
++        {
++            tenantId,
++            status = TenantStatus.Trial,
++            statusToken
++        });
++    }
++
++    [HttpPost("resend-key")]
++    public async Task<IActionResult> ResendKey([FromBody] ResendKeyRequest request, CancellationToken ct)
++    {
++        if (!_keyService.TryValidateSignedToken(request.RegistrationToken, "register", out var tenantId))
++            return BadRequest(new { code = "INVALID_REGISTRATION_TOKEN", message = "Registration session is invalid or expired." });
++
++        if (!await _keyService.CanResendAsync(tenantId, ct))
++            return StatusCode(429, new { code = "RESEND_COOLDOWN", message = "Please wait 60 seconds before requesting another activation key (max 3 per hour)." });
++
++        var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId, ct);
++        if (tenant is null || tenant.Status != TenantStatus.PendingActivation)
++            return BadRequest(new { code = "ALREADY_ACTIVATED", message = "This workspace is already activated or unavailable." });
++
++        var policy = await _db.TrialPolicies.AsNoTracking().FirstOrDefaultAsync(ct)
++            ?? TrialPolicy.CreateDefault();
++
++        var issued = await _keyService.IssueKeyAsync(tenant.Id, tenant.AdminEmail, policy.ActivationKeyTtlMinutes, ct);
++        var frontendOrigin = _config.GetSection("Cors:AllowedOrigins").Get<string[]>()?.FirstOrDefault()
++            ?? "http://localhost:4200";
++        var activationUrl = $"{frontendOrigin.TrimEnd('/')}/onboarding?token={Uri.EscapeDataString(request.RegistrationToken)}&key={Uri.EscapeDataString(issued.PlaintextKey)}";
++
++        var messageId = await _brevo.SendActivationKeyEmailAsync(
++            tenant.AdminEmail,
++            $"{tenant.AdminFirstName} {tenant.AdminLastName}".Trim(),
++            tenant.Name,
++            issued.PlaintextKey,
++            activationUrl,
++            policy.ActivationKeyTtlMinutes,
++            ct);
++
++        if (!string.IsNullOrEmpty(messageId))
++        {
++            var keyEntity = await _db.ActivationKeys.FirstOrDefaultAsync(k => k.Id == issued.KeyId, ct);
++            keyEntity?.SetBrevoMessageId(messageId);
++            await _db.SaveChangesAsync(ct);
++        }
++
++        return Ok(new
++        {
++            expiresAtUtc = issued.ExpiresAtUtc,
++            resendAvailableAtUtc = issued.ResendAvailableAtUtc
++        });
++    }
++
++    [HttpGet("status/{statusToken}")]
++    public async Task<IActionResult> GetProvisioningStatus(string statusToken, CancellationToken ct)
++    {
++        if (!_keyService.TryValidateSignedToken(statusToken, "status", out var tenantId))
++            return BadRequest(new { code = "INVALID_STATUS_TOKEN", message = "Status token is invalid or expired." });
++
++        var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId, ct);
++        if (tenant is null)
++            return NotFound();
++
++        var steps = await _db.ProvisioningLogs
++            .AsNoTracking()
++            .Where(l => l.TenantId == tenantId)
++            .OrderBy(l => l.StartedAt)
++            .Select(l => new { l.Step, l.Status, l.CompletedAt, l.Message })
++            .ToListAsync(ct);
++
++        var ready = tenant.Status is TenantStatus.Trial or TenantStatus.Active;
++        return Ok(new
++        {
++            status = tenant.Status,
++            slug = tenant.Slug,
++            trialEndsAt = tenant.TrialEndsAt,
++            steps,
++            readyToSignIn = ready
++        });
++    }
++
++    private async Task<bool> IsSlugAvailableAsync(string normalizedSlug, CancellationToken ct)
++    {
++        if (ReservedSlugs.Contains(normalizedSlug))
++            return false;
++
++        var existsInPlatform = await _db.Tenants.AsNoTracking().AnyAsync(t => t.Slug == normalizedSlug, ct);
++        if (existsInPlatform) return false;
++
++        var connStr = _config.GetConnectionString("DefaultConnection");
++        if (!string.IsNullOrWhiteSpace(connStr))
++        {
++            await using var conn = new NpgsqlConnection(connStr);
++            var existsInIdentity = await conn.ExecuteScalarAsync<bool>(
++                "SELECT EXISTS(SELECT 1 FROM identity.organizations WHERE LOWER(slug) = @Slug AND is_deleted = false)",
++                new { Slug = normalizedSlug });
++            if (existsInIdentity) return false;
++        }
++
++        return true;
++    }
++
++    private async Task<bool> IsEmailRegisteredAsync(string email, CancellationToken ct)
++    {
++        var existsInPlatform = await _db.Tenants.AsNoTracking().AnyAsync(t => t.AdminEmail == email, ct);
++        if (existsInPlatform) return true;
++
++        var connStr = _config.GetConnectionString("DefaultConnection");
++        if (!string.IsNullOrWhiteSpace(connStr))
++        {
++            await using var conn = new NpgsqlConnection(connStr);
++            return await conn.ExecuteScalarAsync<bool>(
++                "SELECT EXISTS(SELECT 1 FROM identity.users WHERE LOWER(email) = @Email AND is_deleted = false)",
++                new { Email = email });
++        }
++
++        return false;
++    }
++
++    private static string NormalizeSlug(string? raw)
++    {
++        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
++        var lowered = raw.Trim().ToLowerInvariant();
++        var cleaned = SlugCleanRegex().Replace(lowered, "-").Trim('-');
++        return MultiDashRegex().Replace(cleaned, "-");
++    }
++
++    private static string MaskEmail(string email)
++    {
++        var at = email.IndexOf('@');
++        if (at <= 1) return email;
++        return $"{email[0]}***{email[(at - 1)..]}";
++    }
++
++    [GeneratedRegex("[^a-z0-9-]")]
++    private static partial Regex SlugCleanRegex();
++
++    [GeneratedRegex("-{2,}")]
++    private static partial Regex MultiDashRegex();
++}
++
++public sealed record RegisterTenantRequest(
++    string OrganizationName,
++    string Slug,
++    string? OrganizationType,
++    string? CountryCode,
++    string? DefaultCurrency,
++    short CalendarPreference,
++    string? Timezone,
++    string? HeadOfficeName,
++    string AdminFirstName,
++    string AdminLastName,
++    string AdminEmail,
++    string? AdminPhone,
++    string? AdminJobTitle,
++    string Password,
++    string[]? SelectedModules);
++
++public sealed record VerifyActivationRequest(string RegistrationToken, string ActivationKey);
++public sealed record ResendKeyRequest(string RegistrationToken);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/TrialManagementController.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/TrialManagementController.cs
+new file mode 100644
+index 0000000..4bd5b5e
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/TrialManagementController.cs
+@@ -0,0 +1,178 @@
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.Configuration;
++using NGO.PMS.PlatformAdmin.Application;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++using NGO.PMS.PlatformAdmin.Domain.Constants;
++using NGO.PMS.PlatformAdmin.Domain.Entities;
++using NGO.PMS.SharedKernel.Domain;
++
++namespace NGO.PMS.PlatformAdmin.API.Controllers;
++
++[ApiController]
++[Route("api/v1/platform")]
++[Authorize(Policy = "SuperAdmin")]
++public sealed class TrialManagementController : ControllerBase
++{
++    private readonly IPlatformDbContext _db;
++    private readonly IActivationKeyService _keyService;
++    private readonly IBrevoEmailClient _brevo;
++    private readonly ITenantCacheInvalidator _cacheInvalidator;
++    private readonly ICurrentUserService _currentUser;
++    private readonly IConfiguration _config;
++
++    public TrialManagementController(
++        IPlatformDbContext db,
++        IActivationKeyService keyService,
++        IBrevoEmailClient brevo,
++        ITenantCacheInvalidator cacheInvalidator,
++        ICurrentUserService currentUser,
++        IConfiguration config)
++    {
++        _db = db;
++        _keyService = keyService;
++        _brevo = brevo;
++        _cacheInvalidator = cacheInvalidator;
++        _currentUser = currentUser;
++        _config = config;
++    }
++
++    [HttpGet("trial-policy")]
++    public async Task<IActionResult> GetTrialPolicy(CancellationToken ct)
++    {
++        var policy = await _db.TrialPolicies.AsNoTracking().FirstOrDefaultAsync(ct)
++            ?? TrialPolicy.CreateDefault();
++        return Ok(policy);
++    }
++
++    [HttpPut("trial-policy")]
++    public async Task<IActionResult> UpdateTrialPolicy([FromBody] UpdateTrialPolicyRequest request, CancellationToken ct)
++    {
++        var policy = await _db.TrialPolicies.FirstOrDefaultAsync(ct);
++        if (policy is null)
++        {
++            policy = TrialPolicy.CreateDefault();
++            _db.TrialPolicies.Add(policy);
++        }
++
++        policy.Update(
++            request.SelfRegistrationEnabled,
++            request.RequireSuperAdminReview,
++            request.DefaultTrialDays,
++            request.TrialMaxUsers,
++            request.TrialMaxProjects,
++            request.TrialMaxStorageMb,
++            request.ActivationKeyTtlMinutes,
++            request.DefaultLockMode,
++            request.AllowedTrialModules,
++            _currentUser.Email);
++
++        await _db.SaveChangesAsync(ct);
++        return Ok(policy);
++    }
++
++    [HttpPost("tenants/{id:guid}/trial/extend")]
++    public async Task<IActionResult> ExtendTrial(Guid id, [FromBody] ExtendTrialRequest request, CancellationToken ct)
++    {
++        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
++        if (tenant is null) return NotFound();
++
++        tenant.ExtendTrial(request.AdditionalDays);
++        await _db.SaveChangesAsync(ct);
++        _cacheInvalidator.Invalidate(tenant.Id);
++
++        return Ok(new { tenant.Id, tenant.Status, tenant.TrialEndsAt, tenant.TrialExtendedCount });
++    }
++
++    [HttpPost("tenants/{id:guid}/trial/convert")]
++    public async Task<IActionResult> ConvertTrial(Guid id, [FromBody] ConvertTrialRequest request, CancellationToken ct)
++    {
++        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
++        if (tenant is null) return NotFound();
++
++        var package = await _db.SubscriptionPackages.AsNoTracking()
++            .FirstOrDefaultAsync(p => p.Id == request.SubscriptionPackageId, ct);
++        if (package is null) return BadRequest(new { message = "Subscription package not found." });
++
++        tenant.ConvertTrialToActive(package.Id, package.MaxUsers, package.MaxProjects);
++        await _db.SaveChangesAsync(ct);
++        _cacheInvalidator.Invalidate(tenant.Id);
++
++        return Ok(new { tenant.Id, tenant.Status, tenant.SubscriptionPackageId, tenant.MaxUsers, tenant.MaxProjects });
++    }
++
++    [HttpPut("tenants/{id:guid}/trial/lock-mode")]
++    public async Task<IActionResult> SetLockMode(Guid id, [FromBody] SetLockModeRequest request, CancellationToken ct)
++    {
++        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
++        if (tenant is null) return NotFound();
++
++        tenant.SetTrialLockMode(request.LockMode);
++        await _db.SaveChangesAsync(ct);
++        _cacheInvalidator.Invalidate(tenant.Id);
++
++        return Ok(new { tenant.Id, tenant.TrialLockMode });
++    }
++
++    [HttpPost("tenants/{id:guid}/activation/resend")]
++    public async Task<IActionResult> ResendActivation(Guid id, CancellationToken ct)
++    {
++        var tenant = await _db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, ct);
++        if (tenant is null) return NotFound();
++        if (tenant.Status != TenantStatus.PendingActivation)
++            return BadRequest(new { message = "Tenant is not in PendingActivation state." });
++
++        var policy = await _db.TrialPolicies.AsNoTracking().FirstOrDefaultAsync(ct)
++            ?? TrialPolicy.CreateDefault();
++
++        var issued = await _keyService.IssueKeyAsync(tenant.Id, tenant.AdminEmail, policy.ActivationKeyTtlMinutes, ct);
++        var regToken = _keyService.CreateSignedToken(tenant.Id, "register", TimeSpan.FromHours(24));
++        var frontendOrigin = _config.GetSection("Cors:AllowedOrigins").Get<string[]>()?.FirstOrDefault()
++            ?? "http://localhost:4200";
++        var activationUrl = $"{frontendOrigin.TrimEnd('/')}/onboarding?token={Uri.EscapeDataString(regToken)}&key={Uri.EscapeDataString(issued.PlaintextKey)}";
++
++        await _brevo.SendActivationKeyEmailAsync(
++            tenant.AdminEmail,
++            $"{tenant.AdminFirstName} {tenant.AdminLastName}".Trim(),
++            tenant.Name,
++            issued.PlaintextKey,
++            activationUrl,
++            policy.ActivationKeyTtlMinutes,
++            ct);
++
++        return Ok(new { tenant.Id, issued.ExpiresAtUtc });
++    }
++
++    [HttpPost("tenants/{id:guid}/activation/revoke")]
++    public async Task<IActionResult> RevokeActivation(Guid id, CancellationToken ct)
++    {
++        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
++        if (tenant is null) return NotFound();
++
++        await _keyService.RevokeAllActiveAsync(tenant.Id, ct);
++        if (tenant.Status == TenantStatus.PendingActivation)
++        {
++            _db.Tenants.Remove(tenant);
++            await _db.SaveChangesAsync(ct);
++        }
++
++        _cacheInvalidator.Invalidate(id);
++        return NoContent();
++    }
++}
++
++public sealed record UpdateTrialPolicyRequest(
++    bool SelfRegistrationEnabled,
++    bool RequireSuperAdminReview,
++    int DefaultTrialDays,
++    int TrialMaxUsers,
++    int TrialMaxProjects,
++    int TrialMaxStorageMb,
++    int ActivationKeyTtlMinutes,
++    string DefaultLockMode,
++    string[] AllowedTrialModules);
++
++public sealed record ExtendTrialRequest(int AdditionalDays, string? Reason);
++public sealed record ConvertTrialRequest(Guid SubscriptionPackageId);
++public sealed record SetLockModeRequest(string LockMode);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/PlatformAdminModuleExtensions.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/PlatformAdminModuleExtensions.cs
+index 6fdb603..eabdd88 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/PlatformAdminModuleExtensions.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/PlatformAdminModuleExtensions.cs
+@@ -43,6 +43,12 @@ public static class PlatformAdminModuleExtensions
+         // Services
+         services.AddScoped<ITenantProvisioningService, TenantProvisioningService>();
+         services.AddScoped<ITenantUsageReader, TenantUsageReader>();
++        services.AddScoped<IActivationKeyService, ActivationKeyService>();
++        services.AddSingleton<ITenantCacheInvalidator, TenantCacheInvalidator>();
++        services.AddHttpClient<IBrevoEmailClient, BrevoEmailClient>(client =>
++        {
++            client.Timeout = TimeSpan.FromSeconds(10);
++        });
+ 
+         // Authorization policy for SuperAdmin — strictly platform-level SuperAdmin only
+         services.AddAuthorization(options =>
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IActivationKeyService.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IActivationKeyService.cs
+new file mode 100644
+index 0000000..77eb74a
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IActivationKeyService.cs
+@@ -0,0 +1,34 @@
++namespace NGO.PMS.PlatformAdmin.Application.Abstractions;
++
++public sealed record IssuedActivationKey(
++    Guid KeyId,
++    string PlaintextKey,
++    DateTimeOffset ExpiresAtUtc,
++    DateTimeOffset ResendAvailableAtUtc);
++
++public sealed record ActivationConsumeResult(
++    bool Success,
++    string? ErrorCode = null,
++    string? ErrorMessage = null);
++
++public interface IActivationKeyService
++{
++    Task<IssuedActivationKey> IssueKeyAsync(
++        Guid tenantId,
++        string email,
++        int ttlMinutes,
++        CancellationToken ct = default);
++
++    Task<ActivationConsumeResult> VerifyAndConsumeAsync(
++        Guid tenantId,
++        string plaintextKey,
++        string? remoteIp,
++        CancellationToken ct = default);
++
++    Task<bool> CanResendAsync(Guid tenantId, CancellationToken ct = default);
++    Task RevokeAllActiveAsync(Guid tenantId, CancellationToken ct = default);
++
++    string CreateSignedToken(Guid tenantId, string purpose, TimeSpan ttl);
++    bool TryValidateSignedToken(string token, string expectedPurpose, out Guid tenantId);
++    string HashPassword(string plaintextPassword);
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IBrevoEmailClient.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IBrevoEmailClient.cs
+new file mode 100644
+index 0000000..f4350dc
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IBrevoEmailClient.cs
+@@ -0,0 +1,29 @@
++namespace NGO.PMS.PlatformAdmin.Application.Abstractions;
++
++public interface IBrevoEmailClient
++{
++    Task<string?> SendActivationKeyEmailAsync(
++        string toEmail,
++        string adminName,
++        string organizationName,
++        string activationKey,
++        string activationUrl,
++        int ttlMinutes,
++        CancellationToken ct = default);
++
++    Task SendWorkspaceReadyEmailAsync(
++        string toEmail,
++        string adminName,
++        string organizationName,
++        string slug,
++        DateTimeOffset trialEndsAt,
++        IReadOnlyList<string> enabledModules,
++        CancellationToken ct = default);
++
++    Task SendTrialLifecycleEmailAsync(
++        string toEmail,
++        string organizationName,
++        int daysRemaining,
++        string lockMode,
++        CancellationToken ct = default);
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformDbContext.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformDbContext.cs
+index 9a544ab..558d1c3 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformDbContext.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformDbContext.cs
+@@ -1,14 +1,16 @@
+-using Microsoft.EntityFrameworkCore;
+-using NGO.PMS.PlatformAdmin.Domain.Entities;
+-
+-namespace NGO.PMS.PlatformAdmin.Application;
+-
+-public interface IPlatformDbContext
+-{
+-    DbSet<PlatformTenant> Tenants { get; }
+-    DbSet<SubscriptionPackage> SubscriptionPackages { get; }
+-    DbSet<TenantModule> TenantModules { get; }
+-    DbSet<TenantAccessKey> AccessKeys { get; }
+-    DbSet<ProvisioningLog> ProvisioningLogs { get; }
+-    Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+-}
++using Microsoft.EntityFrameworkCore;
++using NGO.PMS.PlatformAdmin.Domain.Entities;
++
++namespace NGO.PMS.PlatformAdmin.Application;
++
++public interface IPlatformDbContext
++{
++    DbSet<PlatformTenant> Tenants { get; }
++    DbSet<SubscriptionPackage> SubscriptionPackages { get; }
++    DbSet<TenantModule> TenantModules { get; }
++    DbSet<TenantAccessKey> AccessKeys { get; }
++    DbSet<ProvisioningLog> ProvisioningLogs { get; }
++    DbSet<TenantActivationKey> ActivationKeys { get; }
++    DbSet<TrialPolicy> TrialPolicies { get; }
++    Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/ITenantCacheInvalidator.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/ITenantCacheInvalidator.cs
+new file mode 100644
+index 0000000..894ec10
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/ITenantCacheInvalidator.cs
+@@ -0,0 +1,6 @@
++namespace NGO.PMS.PlatformAdmin.Application.Abstractions;
++
++public interface ITenantCacheInvalidator
++{
++    void Invalidate(Guid tenantId);
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/PlatformModules.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/PlatformModules.cs
+index 255adce..3bd53a3 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/PlatformModules.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/PlatformModules.cs
+@@ -1,22 +1,102 @@
+-namespace NGO.PMS.PlatformAdmin.Domain.Constants;
+-
+-public static class PlatformModules
+-{
+-    public static readonly IReadOnlyList<string> All =
+-    [
+-        "identity", "projects", "results-framework", "planning",
+-        "reporting", "meal", "participants", "graduation",
+-        "procurement", "fund-accounting", "assets", "training",
+-        "tasks", "risk", "donors", "chat", "notifications", "documents"
+-    ];
+-
+-    public static readonly IReadOnlyDictionary<string, string[]> TierDefaults =
+-        new Dictionary<string, string[]>
+-        {
+-            ["Free"] = ["identity", "projects", "reporting"],
+-            ["Pro"] = ["identity", "projects", "results-framework", "planning", "reporting", "meal", "participants", "tasks", "notifications"],
+-            ["Enterprise"] = [.. All]
+-        };
+-
+-    public static bool IsValid(string moduleName) => All.Contains(moduleName);
+-}
++namespace NGO.PMS.PlatformAdmin.Domain.Constants;
++
++public sealed record ModuleCatalogItem(
++    string Slug,
++    string Name,
++    string Category,
++    string Description,
++    bool IsLockedCore = false,
++    string[]? RecommendedDependencies = null);
++
++public sealed record WorkspacePreset(
++    string Id,
++    string Name,
++    string Description,
++    string[] Modules);
++
++public static class PlatformModules
++{
++    public static readonly IReadOnlyList<string> CoreLocked =
++        ["identity", "settings", "notifications"];
++
++    public static readonly IReadOnlyList<ModuleCatalogItem> Catalog =
++    [
++        // Core (Always Included)
++        new("identity", "Users, Roles & Offices", "Core", "Authentication, RBAC permissions, and office hierarchy.", true),
++        new("settings", "Organization Settings", "Core", "Calendar preferences, branding, and workspace configuration.", true),
++        new("notifications", "Notifications", "Core", "In-app alerts, approvals, and lifecycle notifications.", true),
++
++        // Program Lifecycle
++        new("projects", "Projects & Logframe", "Program Lifecycle", "Projects, outcomes, outputs, indicators, and intervention areas."),
++        new("planning", "Workplans & DIP", "Program Lifecycle", "Annual/quarterly/monthly workplans and detailed implementation plans.", false, ["projects"]),
++        new("meal", "MEAL & Evaluations", "Program Lifecycle", "Monitoring, evaluation, accountability, learning, and GESI.", false, ["projects"]),
++        new("participants", "Beneficiaries & Graduation", "Program Lifecycle", "Individual participant profiles, households, and graduation tracking."),
++        new("reporting", "Donor & Narrative Reporting", "Program Lifecycle", "Configurable report templates and multi-level approval workflows.", false, ["projects"]),
++        new("field-ops", "Field Operations & Offline", "Program Lifecycle", "Field visit reports and offline-capable data synchronization."),
++
++        // Finance & Supply Chain
++        new("fund-accounting", "Fund Accounting & Budgets", "Finance & Supply Chain", "Chart of accounts, budgets, journal entries, and statutory statements."),
++        new("cash-bank", "Cash & Bank Management", "Finance & Supply Chain", "Bank accounts, petty cash funds, and bank reconciliations.", false, ["fund-accounting"]),
++        new("procurement", "Procurement & Vendors", "Finance & Supply Chain", "Purchase requisitions, RFQs, vendor evaluations, and POs."),
++        new("assets", "Assets & Warehouse Inventory", "Finance & Supply Chain", "Fixed assets, depreciation, warehouses, stock batches, and transfers."),
++        new("donors", "Donors & Grants", "Finance & Supply Chain", "Donor CRM, grant agreements, conditions, and compliance tracking."),
++        new("partnerships", "Sub-Grantees & Partners", "Finance & Supply Chain", "Implementing partner profiles, disbursements, and compliance.", false, ["donors"]),
++
++        // Operations & Collaboration
++        new("tasks", "Task Management", "Operations & Collaboration", "Team tasks, milestones, and assignment tracking."),
++        new("risk", "Risk Register", "Operations & Collaboration", "Risk matrix, assessments, escalations, and mitigation plans."),
++        new("training", "Training & Capacity Building", "Operations & Collaboration", "Training programs, sessions, attendance, and evaluations."),
++        new("travel", "Travel & Missions", "Operations & Collaboration", "Mission requests, per-diem calculations, and travel approvals."),
++        new("documents", "Documents & Contracts", "Operations & Collaboration", "Document repository, versioning, and contract expiry tracking."),
++        new("chat", "Team Chat", "Operations & Collaboration", "Project channels and direct team messaging."),
++        new("feedback", "Beneficiary Feedback (CRM)", "Operations & Collaboration", "Complaints, feedback intake, escalation, and resolution."),
++        new("knowledge", "Knowledge Management", "Operations & Collaboration", "Best practices, SOPs, and institutional knowledge base."),
++        new("governance", "Governance & Board", "Operations & Collaboration", "Board meetings, resolutions, action items, and compliance."),
++        new("hr", "HR, Leave & Timesheets", "Operations & Collaboration", "Staff profiles, contracts, leave requests, and timesheets."),
++        new("administration", "General Administration", "Operations & Collaboration", "Fleet, facilities, and office administration workflows."),
++
++        // Analytics & Bulk Data
++        new("dashboards", "Executive Dashboards", "Analytics & Bulk Data", "Real-time KPI widgets across programs and finance."),
++        new("system-reports", "System Reports", "Analytics & Bulk Data", "Scheduled cross-module exports and analytical reports."),
++        new("import-export", "Import & Accounting Export", "Analytics & Bulk Data", "Bulk CSV/Excel imports and QuickBooks/Peachtree exports.")
++    ];
++
++    public static readonly IReadOnlyList<string> All =
++        Catalog.Select(c => c.Slug).ToList();
++
++    // Backward-compatible legacy aliases still present in older seed scripts/routes
++    private static readonly HashSet<string> LegacyAliases = new(StringComparer.OrdinalIgnoreCase)
++    {
++        "results-framework", "graduation", "reports", "knowledgemgmt", "fundacct"
++    };
++
++    public static readonly IReadOnlyList<WorkspacePreset> Presets =
++    [
++        new(
++            "program-me",
++            "Program & M&E Starter",
++            "Ideal for program delivery teams focused on projects, workplans, MEAL, and beneficiaries.",
++            ["identity", "settings", "notifications", "projects", "planning", "meal", "participants", "reporting", "tasks", "documents", "dashboards"]),
++        new(
++            "finance-grants",
++            "Finance & Grants Starter",
++            "Built for finance and grants officers managing budgets, cash/bank, procurement, and donor compliance.",
++            ["identity", "settings", "notifications", "projects", "fund-accounting", "cash-bank", "procurement", "assets", "donors", "partnerships", "reporting", "dashboards"]),
++        new(
++            "full-suite",
++            "Full NGO Suite (Trial Default)",
++            "Every EthelPMS module enabled out of the box—toggle off anything your team doesn't need.",
++            [.. All])
++    ];
++
++    public static readonly IReadOnlyDictionary<string, string[]> TierDefaults =
++        new Dictionary<string, string[]>
++        {
++            ["Free"] = ["identity", "settings", "notifications", "projects", "reporting"],
++            ["Pro"] = ["identity", "settings", "notifications", "projects", "planning", "reporting", "meal", "participants", "tasks", "documents", "dashboards"],
++            ["Enterprise"] = [.. All]
++        };
++
++    public static bool IsValid(string moduleName) =>
++        All.Contains(moduleName, StringComparer.OrdinalIgnoreCase) || LegacyAliases.Contains(moduleName);
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/TenantStatus.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/TenantStatus.cs
+index 1542171..9ea090f 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/TenantStatus.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/TenantStatus.cs
+@@ -1,10 +1,13 @@
+-namespace NGO.PMS.PlatformAdmin.Domain.Constants;
+-
+-public static class TenantStatus
+-{
+-    public const string Pending = "Pending";
+-    public const string Provisioning = "Provisioning";
+-    public const string Active = "Active";
+-    public const string Suspended = "Suspended";
+-    public const string Decommissioned = "Decommissioned";
+-}
++namespace NGO.PMS.PlatformAdmin.Domain.Constants;
++
++public static class TenantStatus
++{
++    public const string Pending = "Pending";
++    public const string PendingActivation = "PendingActivation";
++    public const string Provisioning = "Provisioning";
++    public const string Trial = "Trial";
++    public const string TrialExpired = "TrialExpired";
++    public const string Active = "Active";
++    public const string Suspended = "Suspended";
++    public const string Decommissioned = "Decommissioned";
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/PlatformTenant.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/PlatformTenant.cs
+index da7f687..cd6160b 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/PlatformTenant.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/PlatformTenant.cs
+@@ -1,94 +1,215 @@
+-using NGO.PMS.SharedKernel.Domain;
+-using NGO.PMS.PlatformAdmin.Domain.Constants;
+-using NGO.PMS.PlatformAdmin.Domain.Events;
+-
+-namespace NGO.PMS.PlatformAdmin.Domain.Entities;
+-
+-public class PlatformTenant : AuditableEntity
+-{
+-    public string Name { get; private set; } = string.Empty;
+-    public string Slug { get; private set; } = string.Empty;
+-    public string AdminEmail { get; private set; } = string.Empty;
+-    public string? LogoUrl { get; private set; }
+-    public string? PrimaryColor { get; private set; }
+-    public string Status { get; private set; } = TenantStatus.Pending;
+-    public Guid SubscriptionPackageId { get; private set; }
+-    public DateTimeOffset? ActivatedAt { get; private set; }
+-    public DateTimeOffset? SuspendedAt { get; private set; }
+-    public string? SuspensionReason { get; private set; }
+-    public int MaxUsers { get; private set; } = 10;
+-    public int MaxProjects { get; private set; } = 5;
+-    public string Timezone { get; private set; } = "Africa/Addis_Ababa";
+-    public string? ConnectionString { get; private set; }
+-
+-    // Navigation
+-    public SubscriptionPackage SubscriptionPackage { get; private set; } = null!;
+-    public ICollection<TenantModule> TenantModules { get; private set; } = [];
+-    public ICollection<TenantAccessKey> AccessKeys { get; private set; } = [];
+-
+-    public static PlatformTenant Create(string name, string slug, string adminEmail, Guid packageId)
+-    {
+-        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Name required.", nameof(name));
+-        if (string.IsNullOrWhiteSpace(slug)) throw new ArgumentException("Slug required.", nameof(slug));
+-
+-        var tenant = new PlatformTenant
+-        {
+-            Name = name.Trim(),
+-            Slug = slug.ToLowerInvariant().Trim(),
+-            AdminEmail = adminEmail.ToLowerInvariant().Trim(),
+-            SubscriptionPackageId = packageId,
+-            Status = TenantStatus.Pending
+-        };
+-        tenant.AddDomainEvent(new TenantCreatedEvent(tenant.Id, tenant.Name, tenant.AdminEmail));
+-        return tenant;
+-    }
+-
+-    public void StartProvisioning()
+-    {
+-        Status = TenantStatus.Provisioning;
+-    }
+-
+-    public void Activate()
+-    {
+-        Status = TenantStatus.Active;
+-        ActivatedAt = DateTimeOffset.UtcNow;
+-        AddDomainEvent(new TenantActivatedEvent(Id, Name));
+-    }
+-
+-    public void Suspend(string reason)
+-    {
+-        if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Reason is required.", nameof(reason));
+-        Status = TenantStatus.Suspended;
+-        SuspendedAt = DateTimeOffset.UtcNow;
+-        SuspensionReason = reason;
+-        AddDomainEvent(new TenantSuspendedEvent(Id, Name, reason));
+-    }
+-
+-    public void Reactivate()
+-    {
+-        Status = TenantStatus.Active;
+-        SuspendedAt = null;
+-        SuspensionReason = null;
+-    }
+-
+-    public void Update(string? name, int? maxUsers, int? maxProjects, string? timezone)
+-    {
+-        if (name is not null) Name = name.Trim();
+-        if (maxUsers.HasValue) MaxUsers = maxUsers.Value;
+-        if (maxProjects.HasValue) MaxProjects = maxProjects.Value;
+-        if (timezone is not null) Timezone = timezone;
+-    }
+-
+-    public void UpdateBranding(string? logoUrl, string? primaryColor)
+-    {
+-        LogoUrl = logoUrl;
+-        PrimaryColor = primaryColor;
+-    }
+-
+-    public void ChangeSubscription(Guid packageId, int maxUsers, int maxProjects)
+-    {
+-        SubscriptionPackageId = packageId;
+-        MaxUsers = maxUsers;
+-        MaxProjects = maxProjects;
+-    }
+-}
++using NGO.PMS.SharedKernel.Domain;
++using NGO.PMS.PlatformAdmin.Domain.Constants;
++using NGO.PMS.PlatformAdmin.Domain.Events;
++
++namespace NGO.PMS.PlatformAdmin.Domain.Entities;
++
++public class PlatformTenant : AuditableEntity
++{
++    public string Name { get; private set; } = string.Empty;
++    public string Slug { get; private set; } = string.Empty;
++    public string AdminEmail { get; private set; } = string.Empty;
++    public string? LogoUrl { get; private set; }
++    public string? PrimaryColor { get; private set; }
++    public string Status { get; private set; } = TenantStatus.Pending;
++    public Guid SubscriptionPackageId { get; private set; }
++    public DateTimeOffset? ActivatedAt { get; private set; }
++    public DateTimeOffset? SuspendedAt { get; private set; }
++    public string? SuspensionReason { get; private set; }
++    public int MaxUsers { get; private set; } = 10;
++    public int MaxProjects { get; private set; } = 5;
++    public string Timezone { get; private set; } = "Africa/Addis_Ababa";
++    public string? ConnectionString { get; private set; }
++
++    // Onboarding & Trial Governance
++    public string OrganizationType { get; private set; } = "LocalNGO";
++    public string CountryCode { get; private set; } = "ETH";
++    public string DefaultCurrency { get; private set; } = "ETB";
++    public short CalendarPreference { get; private set; }
++    public string HeadOfficeName { get; private set; } = "Head Office";
++    public string? AdminFirstName { get; private set; }
++    public string? AdminLastName { get; private set; }
++    public string? AdminPhone { get; private set; }
++    public string? AdminJobTitle { get; private set; }
++    public string? PendingPasswordHash { get; private set; }
++    public DateTimeOffset? TrialStartedAt { get; private set; }
++    public DateTimeOffset? TrialEndsAt { get; private set; }
++    public int TrialExtendedCount { get; private set; }
++    public string TrialLockMode { get; private set; } = "ReadOnly";
++    public DateTimeOffset? TrialWarned7dAt { get; private set; }
++    public DateTimeOffset? TrialWarned2dAt { get; private set; }
++    public DateTimeOffset? TrialExpiredEmailAt { get; private set; }
++
++    // Navigation
++    public SubscriptionPackage SubscriptionPackage { get; private set; } = null!;
++    public ICollection<TenantModule> TenantModules { get; private set; } = [];
++    public ICollection<TenantAccessKey> AccessKeys { get; private set; } = [];
++
++    public static PlatformTenant Create(string name, string slug, string adminEmail, Guid packageId)
++    {
++        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Name required.", nameof(name));
++        if (string.IsNullOrWhiteSpace(slug)) throw new ArgumentException("Slug required.", nameof(slug));
++
++        var tenant = new PlatformTenant
++        {
++            Name = name.Trim(),
++            Slug = slug.ToLowerInvariant().Trim(),
++            AdminEmail = adminEmail.ToLowerInvariant().Trim(),
++            SubscriptionPackageId = packageId,
++            Status = TenantStatus.Pending
++        };
++        tenant.AddDomainEvent(new TenantCreatedEvent(tenant.Id, tenant.Name, tenant.AdminEmail));
++        return tenant;
++    }
++
++    public static PlatformTenant CreateSelfRegistered(
++        string name,
++        string slug,
++        string organizationType,
++        string countryCode,
++        string defaultCurrency,
++        short calendarPreference,
++        string timezone,
++        string headOfficeName,
++        string adminFirstName,
++        string adminLastName,
++        string adminEmail,
++        string? adminPhone,
++        string? adminJobTitle,
++        string passwordHash,
++        Guid defaultPackageId,
++        int trialMaxUsers,
++        int trialMaxProjects,
++        string defaultLockMode)
++    {
++        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Name required.", nameof(name));
++        if (string.IsNullOrWhiteSpace(slug)) throw new ArgumentException("Slug required.", nameof(slug));
++        if (string.IsNullOrWhiteSpace(adminEmail)) throw new ArgumentException("Admin email required.", nameof(adminEmail));
++
++        var tenant = new PlatformTenant
++        {
++            Name = name.Trim(),
++            Slug = slug.ToLowerInvariant().Trim(),
++            OrganizationType = string.IsNullOrWhiteSpace(organizationType) ? "LocalNGO" : organizationType.Trim(),
++            CountryCode = string.IsNullOrWhiteSpace(countryCode) ? "ETH" : countryCode.Trim().ToUpperInvariant(),
++            DefaultCurrency = string.IsNullOrWhiteSpace(defaultCurrency) ? "ETB" : defaultCurrency.Trim().ToUpperInvariant(),
++            CalendarPreference = calendarPreference,
++            Timezone = string.IsNullOrWhiteSpace(timezone) ? "Africa/Addis_Ababa" : timezone.Trim(),
++            HeadOfficeName = string.IsNullOrWhiteSpace(headOfficeName) ? "Head Office" : headOfficeName.Trim(),
++            AdminFirstName = adminFirstName.Trim(),
++            AdminLastName = adminLastName.Trim(),
++            AdminEmail = adminEmail.ToLowerInvariant().Trim(),
++            AdminPhone = adminPhone?.Trim(),
++            AdminJobTitle = adminJobTitle?.Trim(),
++            PendingPasswordHash = passwordHash,
++            SubscriptionPackageId = defaultPackageId,
++            MaxUsers = trialMaxUsers,
++            MaxProjects = trialMaxProjects,
++            TrialLockMode = string.IsNullOrWhiteSpace(defaultLockMode) ? "ReadOnly" : defaultLockMode,
++            Status = TenantStatus.PendingActivation
++        };
++        tenant.AddDomainEvent(new TenantCreatedEvent(tenant.Id, tenant.Name, tenant.AdminEmail));
++        return tenant;
++    }
++
++    public void StartProvisioning()
++    {
++        Status = TenantStatus.Provisioning;
++    }
++
++    public void Activate()
++    {
++        Status = TenantStatus.Active;
++        ActivatedAt = DateTimeOffset.UtcNow;
++        AddDomainEvent(new TenantActivatedEvent(Id, Name));
++    }
++
++    public void StartTrial(int trialDays, string lockMode)
++    {
++        var now = DateTimeOffset.UtcNow;
++        Status = TenantStatus.Trial;
++        ActivatedAt = now;
++        TrialStartedAt = now;
++        TrialEndsAt = now.AddDays(Math.Max(1, trialDays));
++        TrialLockMode = string.Equals(lockMode, "Suspended", StringComparison.OrdinalIgnoreCase)
++            ? "Suspended"
++            : "ReadOnly";
++        AddDomainEvent(new TenantActivatedEvent(Id, Name));
++    }
++
++    public void ExtendTrial(int additionalDays)
++    {
++        if (additionalDays <= 0) throw new ArgumentOutOfRangeException(nameof(additionalDays));
++        var baseDate = TrialEndsAt.HasValue && TrialEndsAt.Value > DateTimeOffset.UtcNow
++            ? TrialEndsAt.Value
++            : DateTimeOffset.UtcNow;
++        TrialEndsAt = baseDate.AddDays(additionalDays);
++        TrialExtendedCount++;
++        if (Status == TenantStatus.TrialExpired)
++            Status = TenantStatus.Trial;
++    }
++
++    public void ConvertTrialToActive(Guid packageId, int maxUsers, int maxProjects)
++    {
++        SubscriptionPackageId = packageId;
++        MaxUsers = maxUsers;
++        MaxProjects = maxProjects;
++        Status = TenantStatus.Active;
++        SuspendedAt = null;
++        SuspensionReason = null;
++    }
++
++    public void MarkTrialExpired()
++    {
++        Status = TenantStatus.TrialExpired;
++    }
++
++    public void SetTrialLockMode(string lockMode)
++    {
++        TrialLockMode = string.Equals(lockMode, "Suspended", StringComparison.OrdinalIgnoreCase)
++            ? "Suspended"
++            : "ReadOnly";
++    }
++
++    public void ClearPendingPasswordHash() => PendingPasswordHash = null;
++    public void MarkTrialWarned7d() => TrialWarned7dAt = DateTimeOffset.UtcNow;
++    public void MarkTrialWarned2d() => TrialWarned2dAt = DateTimeOffset.UtcNow;
++    public void MarkTrialExpiredEmailSent() => TrialExpiredEmailAt = DateTimeOffset.UtcNow;
++
++    public void Suspend(string reason)
++    {
++        if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Reason is required.", nameof(reason));
++        Status = TenantStatus.Suspended;
++        SuspendedAt = DateTimeOffset.UtcNow;
++        SuspensionReason = reason;
++        AddDomainEvent(new TenantSuspendedEvent(Id, Name, reason));
++    }
++
++    public void Reactivate()
++    {
++        Status = TenantStatus.Active;
++        SuspendedAt = null;
++        SuspensionReason = null;
++    }
++
++    public void Update(string? name, int? maxUsers, int? maxProjects, string? timezone)
++    {
++        if (name is not null) Name = name.Trim();
++        if (maxUsers.HasValue) MaxUsers = maxUsers.Value;
++        if (maxProjects.HasValue) MaxProjects = maxProjects.Value;
++        if (timezone is not null) Timezone = timezone;
++    }
++
++    public void UpdateBranding(string? logoUrl, string? primaryColor)
++    {
++        LogoUrl = logoUrl;
++        PrimaryColor = primaryColor;
++    }
++
++    public void ChangeSubscription(Guid packageId, int maxUsers, int maxProjects)
++    {
++        SubscriptionPackageId = packageId;
++        MaxUsers = maxUsers;
++        MaxProjects = maxProjects;
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/TenantActivationKey.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/TenantActivationKey.cs
+new file mode 100644
+index 0000000..a41a306
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/TenantActivationKey.cs
+@@ -0,0 +1,50 @@
++namespace NGO.PMS.PlatformAdmin.Domain.Entities;
++
++public sealed class TenantActivationKey
++{
++    public Guid Id { get; private set; }
++    public Guid TenantId { get; private set; }
++    public string KeySalt { get; private set; } = string.Empty;
++    public string KeyHash { get; private set; } = string.Empty;
++    public string IssuedToEmail { get; private set; } = string.Empty;
++    public string? BrevoMessageId { get; private set; }
++    public DateTimeOffset ExpiresAt { get; private set; }
++    public DateTimeOffset? ConsumedAt { get; private set; }
++    public string? ConsumedIp { get; private set; }
++    public DateTimeOffset? RevokedAt { get; private set; }
++    public int FailedAttempts { get; private set; }
++    public int MaxAttempts { get; private set; } = 5;
++    public DateTimeOffset CreatedAt { get; private set; }
++
++    private TenantActivationKey() { }
++
++    public static TenantActivationKey Create(
++        Guid tenantId,
++        string keySalt,
++        string keyHash,
++        string issuedToEmail,
++        DateTimeOffset expiresAt,
++        int maxAttempts = 5) =>
++        new()
++        {
++            Id = Guid.NewGuid(),
++            TenantId = tenantId,
++            KeySalt = keySalt,
++            KeyHash = keyHash,
++            IssuedToEmail = issuedToEmail.ToLowerInvariant().Trim(),
++            ExpiresAt = expiresAt,
++            MaxAttempts = maxAttempts,
++            CreatedAt = DateTimeOffset.UtcNow
++        };
++
++    public void SetBrevoMessageId(string? messageId) => BrevoMessageId = messageId;
++
++    public void RecordFailedAttempt()
++    {
++        FailedAttempts++;
++        if (FailedAttempts >= MaxAttempts)
++            RevokedAt = DateTimeOffset.UtcNow;
++    }
++
++    public void Revoke() => RevokedAt = DateTimeOffset.UtcNow;
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/TrialPolicy.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/TrialPolicy.cs
+new file mode 100644
+index 0000000..d5fbbdf
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/TrialPolicy.cs
+@@ -0,0 +1,52 @@
++using NGO.PMS.PlatformAdmin.Domain.Constants;
++
++namespace NGO.PMS.PlatformAdmin.Domain.Entities;
++
++public sealed class TrialPolicy
++{
++    public static readonly Guid SingletonId = Guid.Parse("a0000000-0000-4000-8000-000000000001");
++
++    public Guid Id { get; private set; } = SingletonId;
++    public bool SelfRegistrationEnabled { get; private set; } = true;
++    public bool RequireSuperAdminReview { get; private set; }
++    public int DefaultTrialDays { get; private set; } = 30;
++    public int TrialMaxUsers { get; private set; } = 25;
++    public int TrialMaxProjects { get; private set; } = 15;
++    public int TrialMaxStorageMb { get; private set; } = 2048;
++    public int ActivationKeyTtlMinutes { get; private set; } = 15;
++    public string DefaultLockMode { get; private set; } = "ReadOnly";
++    public string[] AllowedTrialModules { get; private set; } = [.. PlatformModules.All];
++    public DateTimeOffset UpdatedAt { get; private set; } = DateTimeOffset.UtcNow;
++    public string? UpdatedBy { get; private set; }
++
++    private TrialPolicy() { }
++
++    public static TrialPolicy CreateDefault() => new();
++
++    public void Update(
++        bool selfRegistrationEnabled,
++        bool requireSuperAdminReview,
++        int defaultTrialDays,
++        int trialMaxUsers,
++        int trialMaxProjects,
++        int trialMaxStorageMb,
++        int activationKeyTtlMinutes,
++        string defaultLockMode,
++        string[] allowedTrialModules,
++        string updatedBy)
++    {
++        SelfRegistrationEnabled = selfRegistrationEnabled;
++        RequireSuperAdminReview = requireSuperAdminReview;
++        DefaultTrialDays = Math.Clamp(defaultTrialDays, 1, 365);
++        TrialMaxUsers = Math.Clamp(trialMaxUsers, 1, 10_000);
++        TrialMaxProjects = Math.Clamp(trialMaxProjects, 1, 10_000);
++        TrialMaxStorageMb = Math.Clamp(trialMaxStorageMb, 100, 1_000_000);
++        ActivationKeyTtlMinutes = Math.Clamp(activationKeyTtlMinutes, 5, 1440);
++        DefaultLockMode = string.Equals(defaultLockMode, "Suspended", StringComparison.OrdinalIgnoreCase)
++            ? "Suspended"
++            : "ReadOnly";
++        AllowedTrialModules = allowedTrialModules.Length > 0 ? allowedTrialModules : [.. PlatformModules.All];
++        UpdatedAt = DateTimeOffset.UtcNow;
++        UpdatedBy = updatedBy;
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Jobs/PurgeAbandonedRegistrationsJob.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Jobs/PurgeAbandonedRegistrationsJob.cs
+new file mode 100644
+index 0000000..29fa8db
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Jobs/PurgeAbandonedRegistrationsJob.cs
+@@ -0,0 +1,45 @@
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Logging;
++using NGO.PMS.PlatformAdmin.Application;
++using NGO.PMS.PlatformAdmin.Domain.Constants;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Jobs;
++
++public sealed class PurgeAbandonedRegistrationsJob
++{
++    private readonly IServiceScopeFactory _scopeFactory;
++    private readonly ILogger<PurgeAbandonedRegistrationsJob> _logger;
++
++    public PurgeAbandonedRegistrationsJob(
++        IServiceScopeFactory scopeFactory,
++        ILogger<PurgeAbandonedRegistrationsJob> logger)
++    {
++        _scopeFactory = scopeFactory;
++        _logger = logger;
++    }
++
++    public async Task ExecuteAsync(CancellationToken ct = default)
++    {
++        try
++        {
++            await using var scope = _scopeFactory.CreateAsyncScope();
++            var db = scope.ServiceProvider.GetRequiredService<IPlatformDbContext>();
++
++            var cutoff = DateTimeOffset.UtcNow.AddHours(-48);
++            var abandoned = await db.Tenants
++                .Where(t => t.Status == TenantStatus.PendingActivation && t.CreatedAt < cutoff)
++                .ToListAsync(ct);
++
++            if (abandoned.Count == 0) return;
++
++            db.Tenants.RemoveRange(abandoned);
++            await db.SaveChangesAsync(ct);
++            _logger.LogInformation("Purged {Count} abandoned PendingActivation tenant registrations", abandoned.Count);
++        }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Error in PurgeAbandonedRegistrationsJob");
++        }
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Jobs/TrialExpirationJob.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Jobs/TrialExpirationJob.cs
+new file mode 100644
+index 0000000..98d9223
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Jobs/TrialExpirationJob.cs
+@@ -0,0 +1,71 @@
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Logging;
++using NGO.PMS.PlatformAdmin.Application;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++using NGO.PMS.PlatformAdmin.Domain.Constants;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Jobs;
++
++public sealed class TrialExpirationJob
++{
++    private readonly IServiceScopeFactory _scopeFactory;
++    private readonly ILogger<TrialExpirationJob> _logger;
++
++    public TrialExpirationJob(
++        IServiceScopeFactory scopeFactory,
++        ILogger<TrialExpirationJob> logger)
++    {
++        _scopeFactory = scopeFactory;
++        _logger = logger;
++    }
++
++    public async Task ExecuteAsync(CancellationToken ct = default)
++    {
++        try
++        {
++            await using var scope = _scopeFactory.CreateAsyncScope();
++            var db = scope.ServiceProvider.GetRequiredService<IPlatformDbContext>();
++            var brevo = scope.ServiceProvider.GetRequiredService<IBrevoEmailClient>();
++            var cacheInvalidator = scope.ServiceProvider.GetRequiredService<ITenantCacheInvalidator>();
++
++            var now = DateTimeOffset.UtcNow;
++            var trialTenants = await db.Tenants
++                .Where(t => t.Status == TenantStatus.Trial && t.TrialEndsAt != null)
++                .ToListAsync(ct);
++
++            foreach (var tenant in trialTenants)
++            {
++                var remaining = tenant.TrialEndsAt!.Value - now;
++
++                if (remaining <= TimeSpan.Zero)
++                {
++                    tenant.MarkTrialExpired();
++                    if (!tenant.TrialExpiredEmailAt.HasValue)
++                    {
++                        await brevo.SendTrialLifecycleEmailAsync(tenant.AdminEmail, tenant.Name, 0, tenant.TrialLockMode, ct);
++                        tenant.MarkTrialExpiredEmailSent();
++                    }
++                    cacheInvalidator.Invalidate(tenant.Id);
++                    _logger.LogInformation("Tenant {TenantId} ({Slug}) trial expired; lock mode: {Mode}", tenant.Id, tenant.Slug, tenant.TrialLockMode);
++                }
++                else if (remaining.TotalDays <= 2 && !tenant.TrialWarned2dAt.HasValue)
++                {
++                    await brevo.SendTrialLifecycleEmailAsync(tenant.AdminEmail, tenant.Name, 2, tenant.TrialLockMode, ct);
++                    tenant.MarkTrialWarned2d();
++                }
++                else if (remaining.TotalDays <= 7 && !tenant.TrialWarned7dAt.HasValue)
++                {
++                    await brevo.SendTrialLifecycleEmailAsync(tenant.AdminEmail, tenant.Name, 7, tenant.TrialLockMode, ct);
++                    tenant.MarkTrialWarned7d();
++                }
++            }
++
++            await db.SaveChangesAsync(ct);
++        }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Error in TrialExpirationJob");
++        }
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/NGO.PMS.PlatformAdmin.Infrastructure.csproj b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/NGO.PMS.PlatformAdmin.Infrastructure.csproj
+index 4cdfb42..1eb1827 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/NGO.PMS.PlatformAdmin.Infrastructure.csproj
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/NGO.PMS.PlatformAdmin.Infrastructure.csproj
+@@ -1,13 +1,14 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
+-
+-  <ItemGroup>
+-    <ProjectReference Include="..\NGO.PMS.PlatformAdmin.Application\NGO.PMS.PlatformAdmin.Application.csproj" />
+-  </ItemGroup>
+-
+-  <ItemGroup>
+-    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="$(EFCoreVersion)" />
+-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="$(NpgsqlEFCoreVersion)" />
+-    <PackageReference Include="Dapper" Version="$(DapperVersion)" />
+-  </ItemGroup>
+-
+-</Project>
++﻿<Project Sdk="Microsoft.NET.Sdk">
++
++  <ItemGroup>
++    <ProjectReference Include="..\NGO.PMS.PlatformAdmin.Application\NGO.PMS.PlatformAdmin.Application.csproj" />
++  </ItemGroup>
++
++  <ItemGroup>
++    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="$(EFCoreVersion)" />
++    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="$(NpgsqlEFCoreVersion)" />
++    <PackageReference Include="Dapper" Version="$(DapperVersion)" />
++    <PackageReference Include="BCrypt.Net-Next" Version="4.0.3" />
++  </ItemGroup>
++
++</Project>
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/Configurations/TenantActivationKeyConfiguration.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/Configurations/TenantActivationKeyConfiguration.cs
+new file mode 100644
+index 0000000..e2d6da4
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/Configurations/TenantActivationKeyConfiguration.cs
+@@ -0,0 +1,19 @@
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Metadata.Builders;
++using NGO.PMS.PlatformAdmin.Domain.Entities;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Persistence.Configurations;
++
++public sealed class TenantActivationKeyConfiguration : IEntityTypeConfiguration<TenantActivationKey>
++{
++    public void Configure(EntityTypeBuilder<TenantActivationKey> builder)
++    {
++        builder.ToTable("tenant_activation_keys", "platform");
++        builder.HasKey(e => e.Id);
++        builder.Property(e => e.KeySalt).IsRequired().HasMaxLength(64);
++        builder.Property(e => e.KeyHash).IsRequired().HasMaxLength(128);
++        builder.Property(e => e.IssuedToEmail).IsRequired().HasMaxLength(256);
++        builder.Property(e => e.BrevoMessageId).HasMaxLength(128);
++        builder.Property(e => e.ConsumedIp).HasMaxLength(45);
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/Configurations/TrialPolicyConfiguration.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/Configurations/TrialPolicyConfiguration.cs
+new file mode 100644
+index 0000000..ca00005
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/Configurations/TrialPolicyConfiguration.cs
+@@ -0,0 +1,16 @@
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Metadata.Builders;
++using NGO.PMS.PlatformAdmin.Domain.Entities;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Persistence.Configurations;
++
++public sealed class TrialPolicyConfiguration : IEntityTypeConfiguration<TrialPolicy>
++{
++    public void Configure(EntityTypeBuilder<TrialPolicy> builder)
++    {
++        builder.ToTable("trial_policies", "platform");
++        builder.HasKey(e => e.Id);
++        builder.Property(e => e.DefaultLockMode).IsRequired().HasMaxLength(20);
++        builder.Property(e => e.UpdatedBy).HasMaxLength(128);
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/PlatformDbContext.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/PlatformDbContext.cs
+index 1b11386..e74bba4 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/PlatformDbContext.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/PlatformDbContext.cs
+@@ -1,22 +1,24 @@
+-using Microsoft.EntityFrameworkCore;
+-using NGO.PMS.PlatformAdmin.Application;
+-using NGO.PMS.PlatformAdmin.Domain.Entities;
+-
+-namespace NGO.PMS.PlatformAdmin.Infrastructure.Persistence;
+-
+-public class PlatformDbContext : DbContext, IPlatformDbContext
+-{
+-    public DbSet<PlatformTenant> Tenants => Set<PlatformTenant>();
+-    public DbSet<SubscriptionPackage> SubscriptionPackages => Set<SubscriptionPackage>();
+-    public DbSet<TenantModule> TenantModules => Set<TenantModule>();
+-    public DbSet<TenantAccessKey> AccessKeys => Set<TenantAccessKey>();
+-    public DbSet<ProvisioningLog> ProvisioningLogs => Set<ProvisioningLog>();
+-
+-    public PlatformDbContext(DbContextOptions<PlatformDbContext> options) : base(options) { }
+-
+-    protected override void OnModelCreating(ModelBuilder modelBuilder)
+-    {
+-        modelBuilder.HasDefaultSchema("platform");
+-        modelBuilder.ApplyConfigurationsFromAssembly(typeof(PlatformDbContext).Assembly);
+-    }
+-}
++using Microsoft.EntityFrameworkCore;
++using NGO.PMS.PlatformAdmin.Application;
++using NGO.PMS.PlatformAdmin.Domain.Entities;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Persistence;
++
++public class PlatformDbContext : DbContext, IPlatformDbContext
++{
++    public DbSet<PlatformTenant> Tenants => Set<PlatformTenant>();
++    public DbSet<SubscriptionPackage> SubscriptionPackages => Set<SubscriptionPackage>();
++    public DbSet<TenantModule> TenantModules => Set<TenantModule>();
++    public DbSet<TenantAccessKey> AccessKeys => Set<TenantAccessKey>();
++    public DbSet<ProvisioningLog> ProvisioningLogs => Set<ProvisioningLog>();
++    public DbSet<TenantActivationKey> ActivationKeys => Set<TenantActivationKey>();
++    public DbSet<TrialPolicy> TrialPolicies => Set<TrialPolicy>();
++
++    public PlatformDbContext(DbContextOptions<PlatformDbContext> options) : base(options) { }
++
++    protected override void OnModelCreating(ModelBuilder modelBuilder)
++    {
++        modelBuilder.HasDefaultSchema("platform");
++        modelBuilder.ApplyConfigurationsFromAssembly(typeof(PlatformDbContext).Assembly);
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/ActivationKeyService.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/ActivationKeyService.cs
+new file mode 100644
+index 0000000..af11a83
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/ActivationKeyService.cs
+@@ -0,0 +1,225 @@
++using System.Security.Cryptography;
++using System.Text;
++using Dapper;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.Configuration;
++using NGO.PMS.PlatformAdmin.Application;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++using NGO.PMS.PlatformAdmin.Domain.Entities;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Services;
++
++public sealed class ActivationKeyService : IActivationKeyService
++{
++    private const string CrockfordAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
++    private readonly IPlatformDbContext _db;
++    private readonly IConfiguration _config;
++
++    public ActivationKeyService(IPlatformDbContext db, IConfiguration config)
++    {
++        _db = db;
++        _config = config;
++    }
++
++    private string ConnectionString =>
++        _config.GetConnectionString("DefaultConnection")
++            ?? throw new InvalidOperationException("DefaultConnection not configured.");
++
++    private byte[] SigningKey
++    {
++        get
++        {
++            var secret = _config["JwtSettings:SecretKey"];
++            if (string.IsNullOrWhiteSpace(secret))
++                secret = "ethelpms-dev-onboarding-hmac-signing-key-2026";
++            return SHA256.HashData(Encoding.UTF8.GetBytes(secret));
++        }
++    }
++
++    public async Task<IssuedActivationKey> IssueKeyAsync(
++        Guid tenantId,
++        string email,
++        int ttlMinutes,
++        CancellationToken ct = default)
++    {
++        await RevokeAllActiveAsync(tenantId, ct);
++
++        var plaintextKey = GenerateCrockfordKey();
++        var saltBytes = RandomNumberGenerator.GetBytes(16);
++        var salt = Convert.ToHexString(saltBytes).ToLowerInvariant();
++        var hash = ComputeHash(salt, NormalizeKey(plaintextKey));
++
++        var now = DateTimeOffset.UtcNow;
++        var expiresAt = now.AddMinutes(Math.Clamp(ttlMinutes, 5, 1440));
++
++        var entity = TenantActivationKey.Create(tenantId, salt, hash, email, expiresAt);
++        _db.ActivationKeys.Add(entity);
++        await _db.SaveChangesAsync(ct);
++
++        return new IssuedActivationKey(entity.Id, plaintextKey, expiresAt, now.AddSeconds(60));
++    }
++
++    public async Task<ActivationConsumeResult> VerifyAndConsumeAsync(
++        Guid tenantId,
++        string plaintextKey,
++        string? remoteIp,
++        CancellationToken ct = default)
++    {
++        var normalized = NormalizeKey(plaintextKey);
++        if (string.IsNullOrWhiteSpace(normalized))
++            return new ActivationConsumeResult(false, "INVALID_KEY", "Activation key is required.");
++
++        var activeKey = await _db.ActivationKeys
++            .Where(k => k.TenantId == tenantId && k.ConsumedAt == null && k.RevokedAt == null)
++            .OrderByDescending(k => k.CreatedAt)
++            .FirstOrDefaultAsync(ct);
++
++        if (activeKey is null)
++            return new ActivationConsumeResult(false, "ACTIVATION_KEY_INVALID", "No active activation key found for this registration.");
++
++        if (activeKey.ExpiresAt <= DateTimeOffset.UtcNow)
++            return new ActivationConsumeResult(false, "ACTIVATION_KEY_EXPIRED", "This activation key has expired. Please request a new key.");
++
++        if (activeKey.FailedAttempts >= activeKey.MaxAttempts)
++        {
++            activeKey.Revoke();
++            await _db.SaveChangesAsync(ct);
++            return new ActivationConsumeResult(false, "KEY_REVOKED_MAX_ATTEMPTS", "Maximum verification attempts exceeded. Please request a new key.");
++        }
++
++        var candidateHash = ComputeHash(activeKey.KeySalt, normalized);
++        var matches = CryptographicOperations.FixedTimeEquals(
++            Encoding.UTF8.GetBytes(candidateHash),
++            Encoding.UTF8.GetBytes(activeKey.KeyHash));
++
++        if (!matches)
++        {
++            activeKey.RecordFailedAttempt();
++            await _db.SaveChangesAsync(ct);
++            if (activeKey.RevokedAt.HasValue)
++                return new ActivationConsumeResult(false, "KEY_REVOKED_MAX_ATTEMPTS", "Maximum verification attempts exceeded. Please request a new key.");
++            return new ActivationConsumeResult(false, "ACTIVATION_KEY_MISMATCH", "Invalid activation key. Please check your email and try again.");
++        }
++
++        // Atomic single-use consumption to prevent concurrent double-activation races
++        await using var conn = new NpgsqlConnection(ConnectionString);
++        var consumedId = await conn.ExecuteScalarAsync<Guid?>(
++            """
++            UPDATE platform.tenant_activation_keys
++            SET consumed_at = NOW(), consumed_ip = @Ip
++            WHERE id = @KeyId
++              AND tenant_id = @TenantId
++              AND consumed_at IS NULL
++              AND revoked_at IS NULL
++              AND expires_at > NOW()
++              AND failed_attempts < max_attempts
++            RETURNING id
++            """,
++            new { KeyId = activeKey.Id, TenantId = tenantId, Ip = remoteIp });
++
++        if (!consumedId.HasValue)
++            return new ActivationConsumeResult(false, "ACTIVATION_KEY_ALREADY_USED", "This activation key has already been used or expired.");
++
++        return new ActivationConsumeResult(true);
++    }
++
++    public async Task<bool> CanResendAsync(Guid tenantId, CancellationToken ct = default)
++    {
++        var oneHourAgo = DateTimeOffset.UtcNow.AddHours(-1);
++        var recentKeys = await _db.ActivationKeys
++            .AsNoTracking()
++            .Where(k => k.TenantId == tenantId && k.CreatedAt >= oneHourAgo)
++            .OrderByDescending(k => k.CreatedAt)
++            .ToListAsync(ct);
++
++        if (recentKeys.Count >= 4) // 1 initial + max 3 resends per hour
++            return false;
++
++        if (recentKeys.Count > 0 && recentKeys[0].CreatedAt > DateTimeOffset.UtcNow.AddSeconds(-60))
++            return false;
++
++        return true;
++    }
++
++    public async Task RevokeAllActiveAsync(Guid tenantId, CancellationToken ct = default)
++    {
++        var active = await _db.ActivationKeys
++            .Where(k => k.TenantId == tenantId && k.ConsumedAt == null && k.RevokedAt == null)
++            .ToListAsync(ct);
++
++        foreach (var k in active)
++            k.Revoke();
++
++        if (active.Count > 0)
++            await _db.SaveChangesAsync(ct);
++    }
++
++    public string CreateSignedToken(Guid tenantId, string purpose, TimeSpan ttl)
++    {
++        var exp = DateTimeOffset.UtcNow.Add(ttl).ToUnixTimeSeconds();
++        var payload = $"{tenantId:N}|{purpose}|{exp}";
++        var payloadB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(payload))
++            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
++
++        using var hmac = new HMACSHA256(SigningKey);
++        var sig = hmac.ComputeHash(Encoding.UTF8.GetBytes(payloadB64));
++        var sigB64 = Convert.ToBase64String(sig)
++            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
++
++        return $"{payloadB64}.{sigB64}";
++    }
++
++    public bool TryValidateSignedToken(string token, string expectedPurpose, out Guid tenantId)
++    {
++        tenantId = Guid.Empty;
++        if (string.IsNullOrWhiteSpace(token)) return false;
++
++        var parts = token.Split('.');
++        if (parts.Length != 2) return false;
++
++        using var hmac = new HMACSHA256(SigningKey);
++        var expectedSig = hmac.ComputeHash(Encoding.UTF8.GetBytes(parts[0]));
++        var expectedSigB64 = Convert.ToBase64String(expectedSig)
++            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
++
++        if (!CryptographicOperations.FixedTimeEquals(
++                Encoding.UTF8.GetBytes(parts[1]),
++                Encoding.UTF8.GetBytes(expectedSigB64)))
++            return false;
++
++        var padded = parts[0].Replace('-', '+').Replace('_', '/');
++        padded = padded.PadRight(padded.Length + (4 - padded.Length % 4) % 4, '=');
++        var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(padded));
++        var fields = decoded.Split('|');
++        if (fields.Length != 3) return false;
++
++        if (!Guid.TryParseExact(fields[0], "N", out tenantId)) return false;
++        if (!string.Equals(fields[1], expectedPurpose, StringComparison.Ordinal)) return false;
++        if (!long.TryParse(fields[2], out var exp) || DateTimeOffset.UtcNow.ToUnixTimeSeconds() > exp)
++            return false;
++
++        return true;
++    }
++
++    public string HashPassword(string plaintextPassword) =>
++        BCrypt.Net.BCrypt.HashPassword(plaintextPassword, workFactor: 12);
++
++    private static string GenerateCrockfordKey()
++    {
++        var bytes = RandomNumberGenerator.GetBytes(12);
++        var chars = new char[12];
++        for (var i = 0; i < 12; i++)
++            chars[i] = CrockfordAlphabet[bytes[i] % CrockfordAlphabet.Length];
++        return $"ETHEL-{new string(chars, 0, 4)}-{new string(chars, 4, 4)}-{new string(chars, 8, 4)}";
++    }
++
++    private static string NormalizeKey(string key) =>
++        new string(key.Trim().ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
++
++    private static string ComputeHash(string salt, string normalizedKey)
++    {
++        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{salt}:{normalizedKey}"));
++        return Convert.ToHexString(bytes).ToLowerInvariant();
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/BrevoEmailClient.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/BrevoEmailClient.cs
+new file mode 100644
+index 0000000..5b709fb
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/BrevoEmailClient.cs
+@@ -0,0 +1,191 @@
++using System.Net;
++using System.Net.Http.Json;
++using System.Text.Json;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Logging;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Services;
++
++public sealed class BrevoEmailClient : IBrevoEmailClient
++{
++    private readonly HttpClient _http;
++    private readonly IConfiguration _config;
++    private readonly ILogger<BrevoEmailClient> _logger;
++
++    public BrevoEmailClient(
++        HttpClient http,
++        IConfiguration config,
++        ILogger<BrevoEmailClient> logger)
++    {
++        _http = http;
++        _config = config;
++        _logger = logger;
++    }
++
++    public async Task<string?> SendActivationKeyEmailAsync(
++        string toEmail,
++        string adminName,
++        string organizationName,
++        string activationKey,
++        string activationUrl,
++        int ttlMinutes,
++        CancellationToken ct = default)
++    {
++        var safeOrg = WebUtility.HtmlEncode(organizationName);
++        var safeName = WebUtility.HtmlEncode(adminName);
++        var safeKey = WebUtility.HtmlEncode(activationKey);
++        var safeUrl = WebUtility.HtmlEncode(activationUrl);
++
++        var html = $"""
++            <div style="font-family:Inter,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;padding:24px;">
++              <h2 style="margin:0 0 12px;color:#1e293b;">Activate your EthelPMS workspace</h2>
++              <p style="margin:0 0 16px;line-height:1.6;">Hello {safeName},</p>
++              <p style="margin:0 0 16px;line-height:1.6;">
++                Use the one-time activation key below to verify and provision your 30-day free trial workspace for <strong>{safeOrg}</strong>:
++              </p>
++              <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:18px;text-align:center;margin:20px 0;">
++                <span style="font-family:Consolas,monospace;font-size:24px;font-weight:700;letter-spacing:2px;color:#1d4ed8;">{safeKey}</span>
++              </div>
++              <p style="text-align:center;margin:20px 0;">
++                <a href="{safeUrl}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:6px;font-weight:600;">
++                  Activate Workspace
++                </a>
++              </p>
++              <p style="font-size:13px;color:#475569;line-height:1.5;">
++                Expires in {ttlMinutes} minutes · Valid for one-time use for <strong>{safeOrg}</strong> only.
++                If you did not request this workspace, you can safely ignore this email.
++              </p>
++            </div>
++            """;
++
++        return await SendEmailAsync(
++            toEmail,
++            adminName,
++            $"Your EthelPMS Activation Key for {organizationName}",
++            html,
++            ct);
++    }
++
++    public async Task SendWorkspaceReadyEmailAsync(
++        string toEmail,
++        string adminName,
++        string organizationName,
++        string slug,
++        DateTimeOffset trialEndsAt,
++        IReadOnlyList<string> enabledModules,
++        CancellationToken ct = default)
++    {
++        var safeOrg = WebUtility.HtmlEncode(organizationName);
++        var safeName = WebUtility.HtmlEncode(adminName);
++        var safeSlug = WebUtility.HtmlEncode(slug);
++
++        var html = $"""
++            <div style="font-family:Inter,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;padding:24px;">
++              <h2 style="margin:0 0 12px;color:#1e293b;">Welcome to EthelPMS, {safeOrg}</h2>
++              <p style="margin:0 0 16px;line-height:1.6;">Hello {safeName},</p>
++              <p style="margin:0 0 16px;line-height:1.6;">
++                Your workspace (<code>{safeSlug}</code>) is now live with <strong>{enabledModules.Count}</strong> enabled modules.
++                Your 30-day free trial runs through <strong>{trialEndsAt:yyyy-MM-dd}</strong>.
++              </p>
++            </div>
++            """;
++
++        await SendEmailAsync(toEmail, adminName, $"Workspace Ready: {organizationName}", html, ct);
++    }
++
++    public async Task SendTrialLifecycleEmailAsync(
++        string toEmail,
++        string organizationName,
++        int daysRemaining,
++        string lockMode,
++        CancellationToken ct = default)
++    {
++        var safeOrg = WebUtility.HtmlEncode(organizationName);
++        var subject = daysRemaining > 0
++            ? $"EthelPMS Trial Notice: {daysRemaining} day(s) remaining for {organizationName}"
++            : $"EthelPMS Trial Expired for {organizationName}";
++
++        var body = daysRemaining > 0
++            ? $"Your EthelPMS trial for <strong>{safeOrg}</strong> ends in <strong>{daysRemaining} day(s)</strong>. Contact our team to convert to a full subscription with zero data loss."
++            : $"Your 30-day EthelPMS trial for <strong>{safeOrg}</strong> has ended. Workspace access is currently set to <strong>{WebUtility.HtmlEncode(lockMode)}</strong>. Contact support to activate your subscription.";
++
++        var html = $"""
++            <div style="font-family:Inter,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;padding:24px;">
++              <h2 style="margin:0 0 12px;color:#1e293b;">EthelPMS Trial Update</h2>
++              <p style="line-height:1.6;">{body}</p>
++            </div>
++            """;
++
++        await SendEmailAsync(toEmail, organizationName, subject, html, ct);
++    }
++
++    private async Task<string?> SendEmailAsync(
++        string toEmail,
++        string toName,
++        string subject,
++        string htmlContent,
++        CancellationToken ct)
++    {
++        var apiKey = _config["BrevoSettings:ApiKey"];
++        if (string.IsNullOrWhiteSpace(apiKey) || apiKey.StartsWith("USE_", StringComparison.OrdinalIgnoreCase))
++        {
++            _logger.LogWarning(
++                "BrevoSettings:ApiKey is not configured. Skipping live Brevo HTTP send for '{Subject}' to {Email}.",
++                subject, toEmail);
++            return "dev-local-noop";
++        }
++
++        var baseUrl = _config["BrevoSettings:BaseUrl"]?.TrimEnd('/') ?? "https://api.brevo.com/v3";
++        var senderEmail = _config["BrevoSettings:SenderEmail"] ?? "onboarding@ethelpms.com";
++        var senderName = _config["BrevoSettings:SenderName"] ?? "EthelPMS Workspace";
++        var replyTo = _config["BrevoSettings:ReplyToEmail"];
++
++        var payload = new Dictionary<string, object>
++        {
++            ["sender"] = new { name = senderName, email = senderEmail },
++            ["to"] = new[] { new { email = toEmail, name = toName } },
++            ["subject"] = subject,
++            ["htmlContent"] = htmlContent
++        };
++        if (!string.IsNullOrWhiteSpace(replyTo))
++            payload["replyTo"] = new { email = replyTo };
++
++        // Bounded 3-attempt exponential retry for transient HTTP failures
++        for (var attempt = 1; attempt <= 3; attempt++)
++        {
++            try
++            {
++                using var request = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/smtp/email");
++                request.Headers.Add("api-key", apiKey);
++                request.Content = JsonContent.Create(payload);
++
++                using var response = await _http.SendAsync(request, ct);
++                if (response.IsSuccessStatusCode)
++                {
++                    var json = await response.Content.ReadAsStringAsync(ct);
++                    using var doc = JsonDocument.Parse(json);
++                    return doc.RootElement.TryGetProperty("messageId", out var mid)
++                        ? mid.GetString()
++                        : null;
++                }
++
++                var errBody = await response.Content.ReadAsStringAsync(ct);
++                _logger.LogWarning(
++                    "Brevo API returned {StatusCode} (attempt {Attempt}/3): {Body}",
++                    (int)response.StatusCode, attempt, errBody);
++
++                if ((int)response.StatusCode < 500 && response.StatusCode != HttpStatusCode.TooManyRequests)
++                    break;
++            }
++            catch (Exception ex) when (attempt < 3)
++            {
++                _logger.LogWarning(ex, "Transient error calling Brevo API (attempt {Attempt}/3)", attempt);
++            }
++
++            await Task.Delay(TimeSpan.FromMilliseconds(250 * Math.Pow(2, attempt)), ct);
++        }
++
++        return null;
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/TenantCacheInvalidator.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/TenantCacheInvalidator.cs
+new file mode 100644
+index 0000000..bc5ce16
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/TenantCacheInvalidator.cs
+@@ -0,0 +1,13 @@
++using Microsoft.Extensions.Caching.Memory;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Services;
++
++public sealed class TenantCacheInvalidator : ITenantCacheInvalidator
++{
++    private readonly IMemoryCache _cache;
++
++    public TenantCacheInvalidator(IMemoryCache cache) => _cache = cache;
++
++    public void Invalidate(Guid tenantId) => _cache.Remove($"tenant:info:{tenantId}");
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/TenantProvisioningService.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/TenantProvisioningService.cs
+index c7ce52d..99ba0a2 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/TenantProvisioningService.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/TenantProvisioningService.cs
+@@ -1,223 +1,324 @@
+-using System.Security.Cryptography;
+-using System.Text;
+-using Dapper;
+-using MediatR;
+-using Microsoft.EntityFrameworkCore;
+-using Microsoft.Extensions.Configuration;
+-using Microsoft.Extensions.Logging;
+-using NGO.PMS.Contracts.IntegrationEvents.PlatformAdmin;
+-using NGO.PMS.PlatformAdmin.Application;
+-using NGO.PMS.PlatformAdmin.Application.Abstractions;
+-using NGO.PMS.PlatformAdmin.Domain.Constants;
+-using NGO.PMS.PlatformAdmin.Domain.Entities;
+-using Npgsql;
+-
+-namespace NGO.PMS.PlatformAdmin.Infrastructure.Services;
+-
+-/// <summary>
+-/// Runs the complete multi-step tenant provisioning pipeline:
+-/// 1. CreateOrganization (identity.organizations)
+-/// 2. EnableRLS (verify RLS active on tenant tables)
+-/// 3. CreateDefaultRoles (clone identity.role_templates into identity.roles + role_permissions)
+-/// 4. CreateAdminUser (insert admin user, assign OrgAdmin role, create setup password token)
+-/// 5. EnableModules (populate platform.tenant_modules from subscription tier defaults)
+-/// 6. Activate tenant and publish TenantProvisionedIntegrationEvent
+-/// </summary>
+-public class TenantProvisioningService : ITenantProvisioningService
+-{
+-    private readonly IPlatformDbContext _db;
+-    private readonly IConfiguration _configuration;
+-    private readonly IPublisher _publisher;
+-    private readonly ILogger<TenantProvisioningService> _logger;
+-
+-    public TenantProvisioningService(
+-        IPlatformDbContext db,
+-        IConfiguration configuration,
+-        IPublisher publisher,
+-        ILogger<TenantProvisioningService> logger)
+-    {
+-        _db = db;
+-        _configuration = configuration;
+-        _publisher = publisher;
+-        _logger = logger;
+-    }
+-
+-    private string ConnectionString =>
+-        _configuration.GetConnectionString("DefaultConnection")
+-            ?? throw new InvalidOperationException("DefaultConnection not configured.");
+-
+-    public async Task ProvisionAsync(Guid tenantId, CancellationToken ct = default)
+-    {
+-        _logger.LogInformation("Starting provisioning for tenant {TenantId}", tenantId);
+-
+-        var tenant = await _db.Tenants
+-            .Include(t => t.SubscriptionPackage)
+-            .Include(t => t.TenantModules)
+-            .FirstAsync(t => t.Id == tenantId, ct);
+-
+-        await ExecuteStep(tenantId, "CreateOrganization", async () =>
+-        {
+-            await using var conn = new NpgsqlConnection(ConnectionString);
+-            await conn.ExecuteAsync(
+-                """
+-                INSERT INTO identity.organizations (id, name, slug, timezone, calendar_preference, settings, created_at, updated_at, is_deleted)
+-                VALUES (@Id, @Name, @Slug, @Timezone, 0, '{}'::jsonb, NOW(), NOW(), false)
+-                ON CONFLICT (id) DO NOTHING
+-                """,
+-                new { tenant.Id, tenant.Name, tenant.Slug, tenant.Timezone });
+-        }, ct);
+-
+-        await ExecuteStep(tenantId, "EnableRLS", async () =>
+-        {
+-            await using var conn = new NpgsqlConnection(ConnectionString);
+-            var rlsEnabled = await conn.ExecuteScalarAsync<bool>(
+-                """
+-                SELECT relrowsecurity
+-                FROM pg_class c
+-                JOIN pg_namespace n ON n.oid = c.relnamespace
+-                WHERE n.nspname = 'identity' AND c.relname = 'users'
+-                """);
+-            _logger.LogInformation("RLS verification for tenant {TenantId}: identity.users RLS={Enabled}", tenantId, rlsEnabled);
+-        }, ct);
+-
+-        Guid orgAdminRoleId = Guid.NewGuid();
+-        string? adminSetupToken = null;
+-        await ExecuteStep(tenantId, "CreateDefaultRoles", async () =>
+-        {
+-            await using var conn = new NpgsqlConnection(ConnectionString);
+-            var existingRoleId = await conn.ExecuteScalarAsync<Guid?>(
+-                "SELECT id FROM identity.roles WHERE organization_id = @OrgId AND name = 'Organization Admin' LIMIT 1",
+-                new { OrgId = tenantId });
+-
+-            if (existingRoleId.HasValue)
+-            {
+-                orgAdminRoleId = existingRoleId.Value;
+-                return;
+-            }
+-
+-            await conn.ExecuteAsync(
+-                """
+-                INSERT INTO identity.roles (id, organization_id, name, description, is_system_role, created_at, updated_at, is_deleted)
+-                VALUES (@RoleId, @OrgId, 'Organization Admin', 'Full organizational administration access', true, NOW(), NOW(), false)
+-                """,
+-                new { RoleId = orgAdminRoleId, OrgId = tenantId });
+-
+-            // Assign all non-platform, non-global-system permissions to Organization Admin.
+-            // Explicitly exclude platform.* and settings.system.manage — those are
+-            // SuperAdmin-only and must never be reachable by any tenant-scoped role.
+-            await conn.ExecuteAsync(
+-                """
+-                INSERT INTO identity.role_permissions (role_id, permission_id)
+-                SELECT @RoleId, p.id
+-                FROM identity.permissions p
+-                WHERE p.code NOT LIKE 'platform.%'
+-                  AND p.code != 'settings.system.manage'
+-                ON CONFLICT DO NOTHING
+-                """,
+-                new { RoleId = orgAdminRoleId });
+-        }, ct);
+-
+-        await ExecuteStep(tenantId, "CreateAdminUser", async () =>
+-        {
+-            await using var conn = new NpgsqlConnection(ConnectionString);
+-            var existingUserId = await conn.ExecuteScalarAsync<Guid?>(
+-                "SELECT id FROM identity.users WHERE email = @Email LIMIT 1",
+-                new { Email = tenant.AdminEmail });
+-
+-            var adminUserId = existingUserId ?? Guid.NewGuid();
+-            if (!existingUserId.HasValue)
+-            {
+-                await conn.ExecuteAsync(
+-                    """
+-                    INSERT INTO identity.users (id, organization_id, email, first_name, last_name, password_hash, is_active, failed_login_attempts, created_at, updated_at, is_deleted)
+-                    VALUES (@UserId, @OrgId, @Email, 'Organization', 'Admin', '', true, 0, NOW(), NOW(), false)
+-                    """,
+-                    new { UserId = adminUserId, OrgId = tenantId, Email = tenant.AdminEmail });
+-
+-                await conn.ExecuteAsync(
+-                    """
+-                    INSERT INTO identity.user_roles (user_id, role_id)
+-                    VALUES (@UserId, @RoleId)
+-                    ON CONFLICT DO NOTHING
+-                    """,
+-                    new { UserId = adminUserId, RoleId = orgAdminRoleId });
+-
+-                var setupToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
+-                var setupHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(setupToken)));
+-                await conn.ExecuteAsync(
+-                    """
+-                    INSERT INTO identity.password_reset_tokens (id, user_id, token_hash, purpose, created_at, expires_at)
+-                    VALUES (@Id, @UserId, @TokenHash, 'password_setup', NOW(), NOW() + INTERVAL '24 hours')
+-                    """,
+-                    new { Id = Guid.NewGuid(), UserId = adminUserId, TokenHash = setupHash });
+-                // Capture the plaintext token so the event consumer (Identity module) can email it.
+-                adminSetupToken = setupToken;
+-            }
+-        }, ct);
+-
+-        await ExecuteStep(tenantId, "EnableModules", async () =>
+-        {
+-            var packageName = tenant.SubscriptionPackage?.Name ?? "Free";
+-            var defaultModules = PlatformModules.TierDefaults.GetValueOrDefault(packageName, ["identity", "projects", "reporting"]);
+-            var existingModules = tenant.TenantModules.Select(m => m.ModuleName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+-
+-            foreach (var module in defaultModules)
+-            {
+-                if (!existingModules.Contains(module))
+-                {
+-                    _db.TenantModules.Add(new TenantModule
+-                    {
+-                        TenantId = tenantId,
+-                        ModuleName = module,
+-                        IsEnabled = true,
+-                        EnabledAt = DateTimeOffset.UtcNow
+-                    });
+-                }
+-            }
+-            await _db.SaveChangesAsync(ct);
+-        }, ct);
+-
+-        tenant.Activate();
+-        await _db.SaveChangesAsync(ct);
+-
+-        await _publisher.Publish(new TenantProvisionedIntegrationEvent(
+-            tenant.Id, tenant.Slug, tenant.Name, tenant.AdminEmail, adminSetupToken)
+-        {
+-            OrganizationId = tenant.Id
+-        }, ct);
+-
+-        _logger.LogInformation("Provisioning completed and tenant {TenantId} activated.", tenantId);
+-    }
+-
+-    private async Task ExecuteStep(Guid tenantId, string step, Func<Task> action, CancellationToken ct)
+-    {
+-        var log = new ProvisioningLog
+-        {
+-            TenantId = tenantId,
+-            Step = step,
+-            Status = "Running",
+-            StartedAt = DateTimeOffset.UtcNow
+-        };
+-        _db.ProvisioningLogs.Add(log);
+-        await _db.SaveChangesAsync(ct);
+-
+-        try
+-        {
+-            await action();
+-            log.Status = "Completed";
+-            log.CompletedAt = DateTimeOffset.UtcNow;
+-        }
+-        catch (Exception ex)
+-        {
+-            log.Status = "Failed";
+-            log.Message = ex.Message;
+-            log.CompletedAt = DateTimeOffset.UtcNow;
+-            _logger.LogError(ex, "Provisioning step '{Step}' failed for tenant {TenantId}", step, tenantId);
+-            throw;
+-        }
+-        finally
+-        {
+-            await _db.SaveChangesAsync(ct);
+-        }
+-    }
+-}
++using System.Security.Cryptography;
++using System.Text;
++using System.Text.Json;
++using Dapper;
++using MediatR;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Logging;
++using NGO.PMS.Contracts.IntegrationEvents.PlatformAdmin;
++using NGO.PMS.PlatformAdmin.Application;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++using NGO.PMS.PlatformAdmin.Domain.Constants;
++using NGO.PMS.PlatformAdmin.Domain.Entities;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Services;
++
++/// <summary>
++/// Runs the complete multi-step tenant provisioning pipeline for both
++/// SuperAdmin-created tenants and self-registered 30-day Trial tenants.
++/// </summary>
++public class TenantProvisioningService : ITenantProvisioningService
++{
++    private readonly IPlatformDbContext _db;
++    private readonly IConfiguration _configuration;
++    private readonly IPublisher _publisher;
++    private readonly IBrevoEmailClient _brevo;
++    private readonly ITenantCacheInvalidator _cacheInvalidator;
++    private readonly ILogger<TenantProvisioningService> _logger;
++
++    public TenantProvisioningService(
++        IPlatformDbContext db,
++        IConfiguration configuration,
++        IPublisher publisher,
++        IBrevoEmailClient brevo,
++        ITenantCacheInvalidator cacheInvalidator,
++        ILogger<TenantProvisioningService> logger)
++    {
++        _db = db;
++        _configuration = configuration;
++        _publisher = publisher;
++        _brevo = brevo;
++        _cacheInvalidator = cacheInvalidator;
++        _logger = logger;
++    }
++
++    private string ConnectionString =>
++        _configuration.GetConnectionString("DefaultConnection")
++            ?? throw new InvalidOperationException("DefaultConnection not configured.");
++
++    public async Task ProvisionAsync(Guid tenantId, CancellationToken ct = default)
++    {
++        _logger.LogInformation("Starting provisioning for tenant {TenantId}", tenantId);
++
++        var tenant = await _db.Tenants
++            .Include(t => t.SubscriptionPackage)
++            .Include(t => t.TenantModules)
++            .FirstAsync(t => t.Id == tenantId, ct);
++
++        var isSelfRegisteredTrial = !string.IsNullOrEmpty(tenant.PendingPasswordHash);
++
++        await ExecuteStep(tenantId, "CreateOrganization", async () =>
++        {
++            await using var conn = new NpgsqlConnection(ConnectionString);
++            var settingsJson = JsonSerializer.Serialize(new
++            {
++                organizationType = tenant.OrganizationType,
++                countryCode = tenant.CountryCode,
++                defaultCurrency = tenant.DefaultCurrency,
++                headOfficeName = tenant.HeadOfficeName
++            });
++
++            await conn.ExecuteAsync(
++                """
++                INSERT INTO identity.organizations (id, name, slug, timezone, calendar_preference, settings, created_at, updated_at, is_deleted)
++                VALUES (@Id, @Name, @Slug, @Timezone, @CalendarPref, @Settings::jsonb, NOW(), NOW(), false)
++                ON CONFLICT (id) DO NOTHING
++                """,
++                new
++                {
++                    tenant.Id,
++                    tenant.Name,
++                    tenant.Slug,
++                    tenant.Timezone,
++                    CalendarPref = tenant.CalendarPreference,
++                    Settings = settingsJson
++                });
++
++            // Create primary HQ office if identity.offices exists
++            try
++            {
++                await conn.ExecuteAsync(
++                    """
++                    INSERT INTO identity.offices (id, organization_id, name, code, level, is_active, created_at, updated_at, is_deleted)
++                    SELECT gen_random_uuid(), @OrgId, @OfficeName, 'HQ', 0, true, NOW(), NOW(), false
++                    WHERE NOT EXISTS (SELECT 1 FROM identity.offices WHERE organization_id = @OrgId)
++                    """,
++                    new { OrgId = tenant.Id, OfficeName = tenant.HeadOfficeName });
++            }
++            catch (PostgresException ex)
++            {
++                _logger.LogDebug(ex, "Skipped optional HQ office creation for tenant {TenantId}", tenantId);
++            }
++        }, ct);
++
++        await ExecuteStep(tenantId, "EnableRLS", async () =>
++        {
++            await using var conn = new NpgsqlConnection(ConnectionString);
++            var rlsEnabled = await conn.ExecuteScalarAsync<bool>(
++                """
++                SELECT relrowsecurity
++                FROM pg_class c
++                JOIN pg_namespace n ON n.oid = c.relnamespace
++                WHERE n.nspname = 'identity' AND c.relname = 'users'
++                """);
++            _logger.LogInformation("RLS verification for tenant {TenantId}: identity.users RLS={Enabled}", tenantId, rlsEnabled);
++        }, ct);
++
++        Guid orgAdminRoleId = Guid.NewGuid();
++        string? adminSetupToken = null;
++        await ExecuteStep(tenantId, "CreateDefaultRoles", async () =>
++        {
++            await using var conn = new NpgsqlConnection(ConnectionString);
++            var existingRoleId = await conn.ExecuteScalarAsync<Guid?>(
++                "SELECT id FROM identity.roles WHERE organization_id = @OrgId AND name = 'Organization Admin' LIMIT 1",
++                new { OrgId = tenantId });
++
++            if (existingRoleId.HasValue)
++            {
++                orgAdminRoleId = existingRoleId.Value;
++                return;
++            }
++
++            await conn.ExecuteAsync(
++                """
++                INSERT INTO identity.roles (id, organization_id, name, description, is_system_role, created_at, updated_at, is_deleted)
++                VALUES (@RoleId, @OrgId, 'Organization Admin', 'Full organizational administration access', true, NOW(), NOW(), false)
++                """,
++                new { RoleId = orgAdminRoleId, OrgId = tenantId });
++
++            // Assign all tenant-scoped permissions to Organization Admin.
++            // Explicitly exclude platform.*, monitoring.*, and settings.system.manage (SuperAdmin-only).
++            await conn.ExecuteAsync(
++                """
++                INSERT INTO identity.role_permissions (role_id, permission_id)
++                SELECT @RoleId, p.id
++                FROM identity.permissions p
++                WHERE p.code NOT LIKE 'platform.%'
++                  AND p.code NOT LIKE 'monitoring.%'
++                  AND p.code != 'settings.system.manage'
++                ON CONFLICT DO NOTHING
++                """,
++                new { RoleId = orgAdminRoleId });
++        }, ct);
++
++        await ExecuteStep(tenantId, "CreateAdminUser", async () =>
++        {
++            await using var conn = new NpgsqlConnection(ConnectionString);
++            var existingUserId = await conn.ExecuteScalarAsync<Guid?>(
++                "SELECT id FROM identity.users WHERE email = @Email LIMIT 1",
++                new { Email = tenant.AdminEmail });
++
++            var adminUserId = existingUserId ?? Guid.NewGuid();
++            if (!existingUserId.HasValue)
++            {
++                var firstName = !string.IsNullOrWhiteSpace(tenant.AdminFirstName) ? tenant.AdminFirstName : "Organization";
++                var lastName = !string.IsNullOrWhiteSpace(tenant.AdminLastName) ? tenant.AdminLastName : "Admin";
++                var passwordHash = tenant.PendingPasswordHash ?? string.Empty;
++
++                await conn.ExecuteAsync(
++                    """
++                    INSERT INTO identity.users (id, organization_id, email, first_name, last_name, password_hash, is_active, failed_login_attempts, created_at, updated_at, is_deleted)
++                    VALUES (@UserId, @OrgId, @Email, @FirstName, @LastName, @PasswordHash, true, 0, NOW(), NOW(), false)
++                    """,
++                    new
++                    {
++                        UserId = adminUserId,
++                        OrgId = tenantId,
++                        Email = tenant.AdminEmail,
++                        FirstName = firstName,
++                        LastName = lastName,
++                        PasswordHash = passwordHash
++                    });
++
++                await conn.ExecuteAsync(
++                    """
++                    INSERT INTO identity.user_roles (user_id, role_id)
++                    VALUES (@UserId, @RoleId)
++                    ON CONFLICT DO NOTHING
++                    """,
++                    new { UserId = adminUserId, RoleId = orgAdminRoleId });
++
++                if (!isSelfRegisteredTrial)
++                {
++                    var setupToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
++                    var setupHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(setupToken)));
++                    await conn.ExecuteAsync(
++                        """
++                        INSERT INTO identity.password_reset_tokens (id, user_id, token_hash, purpose, created_at, expires_at)
++                        VALUES (@Id, @UserId, @TokenHash, 'password_setup', NOW(), NOW() + INTERVAL '24 hours')
++                        """,
++                        new { Id = Guid.NewGuid(), UserId = adminUserId, TokenHash = setupHash });
++                    adminSetupToken = setupToken;
++                }
++            }
++        }, ct);
++
++        await ExecuteStep(tenantId, "EnableModules", async () =>
++        {
++            var existingModules = tenant.TenantModules.Select(m => m.ModuleName).ToHashSet(StringComparer.OrdinalIgnoreCase);
++
++            // Always ensure locked core modules are enabled
++            foreach (var core in PlatformModules.CoreLocked)
++            {
++                if (!existingModules.Contains(core))
++                {
++                    _db.TenantModules.Add(new TenantModule
++                    {
++                        TenantId = tenantId,
++                        ModuleName = core,
++                        IsEnabled = true,
++                        EnabledAt = DateTimeOffset.UtcNow
++                    });
++                    existingModules.Add(core);
++                }
++            }
++
++            // For admin-created tenants without custom modules, apply subscription tier defaults
++            if (!isSelfRegisteredTrial && tenant.TenantModules.Count == 0)
++            {
++                var packageName = tenant.SubscriptionPackage?.Name ?? "Free";
++                var defaultModules = PlatformModules.TierDefaults.GetValueOrDefault(packageName, ["identity", "projects", "reporting"]);
++                foreach (var module in defaultModules)
++                {
++                    if (!existingModules.Contains(module))
++                    {
++                        _db.TenantModules.Add(new TenantModule
++                        {
++                            TenantId = tenantId,
++                            ModuleName = module,
++                            IsEnabled = true,
++                            EnabledAt = DateTimeOffset.UtcNow
++                        });
++                        existingModules.Add(module);
++                    }
++                }
++            }
++
++            await _db.SaveChangesAsync(ct);
++        }, ct);
++
++        if (isSelfRegisteredTrial)
++        {
++            var policy = await _db.TrialPolicies.AsNoTracking().FirstOrDefaultAsync(ct)
++                ?? TrialPolicy.CreateDefault();
++            tenant.ClearPendingPasswordHash();
++            tenant.StartTrial(policy.DefaultTrialDays, policy.DefaultLockMode);
++        }
++        else
++        {
++            tenant.Activate();
++        }
++
++        await _db.SaveChangesAsync(ct);
++        _cacheInvalidator.Invalidate(tenant.Id);
++
++        await _publisher.Publish(new TenantProvisionedIntegrationEvent(
++            tenant.Id, tenant.Slug, tenant.Name, tenant.AdminEmail, adminSetupToken)
++        {
++            OrganizationId = tenant.Id
++        }, ct);
++
++        if (isSelfRegisteredTrial && tenant.TrialEndsAt.HasValue)
++        {
++            var enabledModules = tenant.TenantModules
++                .Where(m => m.IsEnabled)
++                .Select(m => m.ModuleName)
++                .ToList();
++            var adminName = $"{tenant.AdminFirstName} {tenant.AdminLastName}".Trim();
++            await _brevo.SendWorkspaceReadyEmailAsync(
++                tenant.AdminEmail,
++                string.IsNullOrWhiteSpace(adminName) ? tenant.Name : adminName,
++                tenant.Name,
++                tenant.Slug,
++                tenant.TrialEndsAt.Value,
++                enabledModules,
++                ct);
++        }
++
++        _logger.LogInformation("Provisioning completed for tenant {TenantId} with status {Status}.", tenantId, tenant.Status);
++    }
++
++    private async Task ExecuteStep(Guid tenantId, string step, Func<Task> action, CancellationToken ct)
++    {
++        var log = new ProvisioningLog
++        {
++            TenantId = tenantId,
++            Step = step,
++            Status = "Running",
++            StartedAt = DateTimeOffset.UtcNow
++        };
++        _db.ProvisioningLogs.Add(log);
++        await _db.SaveChangesAsync(ct);
++
++        try
++        {
++            await action();
++            log.Status = "Completed";
++            log.CompletedAt = DateTimeOffset.UtcNow;
++        }
++        catch (Exception ex)
++        {
++            log.Status = "Failed";
++            log.Message = ex.Message;
++            log.CompletedAt = DateTimeOffset.UtcNow;
++            _logger.LogError(ex, "Provisioning step '{Step}' failed for tenant {TenantId}", step, tenantId);
++            throw;
++        }
++        finally
++        {
++            await _db.SaveChangesAsync(ct);
++        }
++    }
++}
+diff --git a/src/Shared/NGO.PMS.SharedKernel/MultiTenancy/EthelTenantInfo.cs b/src/Shared/NGO.PMS.SharedKernel/MultiTenancy/EthelTenantInfo.cs
+index ecdde88..a8d1c51 100644
+--- a/src/Shared/NGO.PMS.SharedKernel/MultiTenancy/EthelTenantInfo.cs
++++ b/src/Shared/NGO.PMS.SharedKernel/MultiTenancy/EthelTenantInfo.cs
+@@ -29,6 +29,9 @@ public class EthelTenantInfo
+     // ── Custom Properties ────────────────────────────────
+ 
+     public bool IsActive { get; set; }
++    public string Status { get; set; } = "Active";
++    public DateTimeOffset? TrialEndsAt { get; set; }
++    public string TrialLockMode { get; set; } = "ReadOnly";
+     public string SubscriptionTier { get; set; } = "free";
+     public int MaxUsers { get; set; }
+     public int MaxProjects { get; set; }

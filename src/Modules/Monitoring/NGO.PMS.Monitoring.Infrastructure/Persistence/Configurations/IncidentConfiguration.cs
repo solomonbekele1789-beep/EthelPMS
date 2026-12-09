@@ -10,6 +10,7 @@ public class IncidentConfiguration : IEntityTypeConfiguration<Incident>
     {
         builder.ToTable("incidents");
         builder.HasKey(e => e.Id);
+        builder.Ignore(e => e.DomainEvents);
 
         builder.Property(e => e.IncidentNumber)
             .HasDefaultValueSql("nextval('monitoring.incident_number_seq')")

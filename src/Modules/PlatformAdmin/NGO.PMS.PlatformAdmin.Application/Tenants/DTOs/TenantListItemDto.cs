@@ -8,4 +8,6 @@ public record TenantListItemDto(
     string SubscriptionName,
     int MaxUsers,
     int MaxProjects,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string AdminEmail = "",
+    DateTimeOffset? TrialEndsAt = null);

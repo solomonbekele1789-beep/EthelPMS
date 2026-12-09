@@ -1,0 +1,3000 @@
+diff --git a/src/Host/NGO.PMS.API/DbUp/Scripts/0046_superadmin_control_plane.sql b/src/Host/NGO.PMS.API/DbUp/Scripts/0046_superadmin_control_plane.sql
+new file mode 100644
+index 0000000..e8662d9
+--- /dev/null
++++ b/src/Host/NGO.PMS.API/DbUp/Scripts/0046_superadmin_control_plane.sql
+@@ -0,0 +1,212 @@
++-- =============================================================
++-- 0046: SuperAdmin Platform Control Plane schema
++-- Adds tenant lifecycle/quota columns, multi-currency subscription
++-- packages, module catalog (global kill-switch), daily usage
++-- snapshots, billing ledger (invoices & payments), platform
++-- announcements, and feature flags / maintenance mode.
++-- =============================================================
++
++-- 1. Extend platform.tenants
++ALTER TABLE platform.tenants
++    ADD COLUMN IF NOT EXISTS max_storage_mb          INT NOT NULL DEFAULT 2048,
++    ADD COLUMN IF NOT EXISTS api_requests_per_minute INT NOT NULL DEFAULT 300,
++    ADD COLUMN IF NOT EXISTS paused_at               TIMESTAMPTZ,
++    ADD COLUMN IF NOT EXISTS pause_reason            VARCHAR(500),
++    ADD COLUMN IF NOT EXISTS decommissioned_at       TIMESTAMPTZ,
++    ADD COLUMN IF NOT EXISTS decommission_reason     VARCHAR(500);
++
++-- 2. Extend platform.subscription_packages
++ALTER TABLE platform.subscription_packages
++    ADD COLUMN IF NOT EXISTS code                    VARCHAR(50),
++    ADD COLUMN IF NOT EXISTS description             TEXT,
++    ADD COLUMN IF NOT EXISTS badge_text              VARCHAR(40),
++    ADD COLUMN IF NOT EXISTS sort_order              INT NOT NULL DEFAULT 0,
++    ADD COLUMN IF NOT EXISTS price_annual_usd        DECIMAL(10,2) NOT NULL DEFAULT 0,
++    ADD COLUMN IF NOT EXISTS price_monthly_etb       DECIMAL(12,2) NOT NULL DEFAULT 0,
++    ADD COLUMN IF NOT EXISTS price_annual_etb        DECIMAL(12,2) NOT NULL DEFAULT 0,
++    ADD COLUMN IF NOT EXISTS max_storage_mb          INT NOT NULL DEFAULT 2048,
++    ADD COLUMN IF NOT EXISTS api_requests_per_minute INT NOT NULL DEFAULT 300,
++    ADD COLUMN IF NOT EXISTS is_public               BOOLEAN NOT NULL DEFAULT TRUE,
++    ADD COLUMN IF NOT EXISTS is_archived             BOOLEAN NOT NULL DEFAULT FALSE;
++
++UPDATE platform.subscription_packages
++SET code = LOWER(REGEXP_REPLACE(name, '[^a-zA-Z0-9]+', '-', 'g'))
++WHERE code IS NULL;
++
++-- 3. Extend platform.tenant_modules
++ALTER TABLE platform.tenant_modules
++    ADD COLUMN IF NOT EXISTS is_override             BOOLEAN NOT NULL DEFAULT FALSE,
++    ADD COLUMN IF NOT EXISTS override_reason         VARCHAR(500),
++    ADD COLUMN IF NOT EXISTS expires_at              TIMESTAMPTZ;
++
++-- 4. Platform Module Catalog (global kill-switch & metadata)
++CREATE TABLE IF NOT EXISTS platform.module_catalog (
++    module_name          VARCHAR(60)   PRIMARY KEY,
++    display_name         VARCHAR(120)  NOT NULL,
++    category             VARCHAR(60)   NOT NULL,
++    is_core              BOOLEAN       NOT NULL DEFAULT FALSE,
++    globally_enabled     BOOLEAN       NOT NULL DEFAULT TRUE,
++    maintenance_message  VARCHAR(300),
++    sort_order           INT           NOT NULL DEFAULT 0,
++    updated_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW()
++);
++
++INSERT INTO platform.module_catalog (module_name, display_name, category, is_core, globally_enabled, sort_order)
++VALUES
++    ('identity',         'Identity & Access',          'Core',         TRUE,  TRUE,  1),
++    ('settings',         'Organization Settings',      'Core',         TRUE,  TRUE,  2),
++    ('notifications',    'Notifications',              'Core',         TRUE,  TRUE,  3),
++    ('projects',         'Projects',                   'Programs',     FALSE, TRUE, 10),
++    ('planning',         'Annual & Work Planning',     'Programs',     FALSE, TRUE, 11),
++    ('meal',             'MEAL & Indicators',          'Programs',     FALSE, TRUE, 12),
++    ('participants',     'Participants & Beneficiaries','Programs',    FALSE, TRUE, 13),
++    ('reporting',        'Program Reporting',          'Programs',     FALSE, TRUE, 14),
++    ('field-ops',        'Field Operations',           'Programs',     FALSE, TRUE, 15),
++    ('fund-accounting',  'Fund Accounting',            'Finance',      FALSE, TRUE, 20),
++    ('cash-bank',        'Cash & Bank',                'Finance',      FALSE, TRUE, 21),
++    ('procurement',      'Procurement',                'Finance',      FALSE, TRUE, 22),
++    ('assets',           'Asset Management',           'Finance',      FALSE, TRUE, 23),
++    ('donors',           'Donors & Grants',            'Finance',      FALSE, TRUE, 24),
++    ('partnerships',     'Partnerships',               'Finance',      FALSE, TRUE, 25),
++    ('tasks',            'Tasks & Workflows',          'Operations',   FALSE, TRUE, 30),
++    ('risk',             'Risk Management',            'Operations',   FALSE, TRUE, 31),
++    ('training',         'Training & Capacity',        'Operations',   FALSE, TRUE, 32),
++    ('travel',           'Travel Management',          'Operations',   FALSE, TRUE, 33),
++    ('documents',        'Documents & Repository',     'Collaboration',FALSE, TRUE, 40),
++    ('chat',             'Team Chat',                  'Collaboration',FALSE, TRUE, 41),
++    ('feedback',         'Feedback & Complaints',      'Collaboration',FALSE, TRUE, 42),
++    ('knowledge',        'Knowledge Base',             'Collaboration',FALSE, TRUE, 43),
++    ('governance',       'Governance & Board',         'Administration',FALSE,TRUE, 50),
++    ('hr',               'Human Resources',            'Administration',FALSE,TRUE, 51),
++    ('administration',   'Office Administration',      'Administration',FALSE,TRUE, 52),
++    ('dashboards',       'Executive Dashboards',       'Analytics',    FALSE, TRUE, 60),
++    ('system-reports',   'System Reports',             'Analytics',    FALSE, TRUE, 61),
++    ('import-export',    'Data Import & Export',       'Analytics',    FALSE, TRUE, 62)
++ON CONFLICT (module_name) DO NOTHING;
++
++-- 5. Daily Tenant Usage Snapshots (for time-series analytics)
++CREATE TABLE IF NOT EXISTS platform.tenant_daily_usage (
++    id                    UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
++    tenant_id             UUID         NOT NULL REFERENCES platform.tenants(id) ON DELETE CASCADE,
++    snapshot_date         DATE         NOT NULL,
++    total_users_count     INT          NOT NULL DEFAULT 0,
++    active_users_count    INT          NOT NULL DEFAULT 0,
++    projects_count        INT          NOT NULL DEFAULT 0,
++    storage_bytes         BIGINT       NOT NULL DEFAULT 0,
++    open_incidents_count  INT          NOT NULL DEFAULT 0,
++    created_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW()
++);
++
++CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_daily_usage_tenant_date
++    ON platform.tenant_daily_usage (tenant_id, snapshot_date);
++
++CREATE INDEX IF NOT EXISTS ix_tenant_daily_usage_date
++    ON platform.tenant_daily_usage (snapshot_date DESC);
++
++-- 6. Billing Ledger: Invoices & Payments
++CREATE SEQUENCE IF NOT EXISTS platform.invoice_number_seq START 1001;
++
++CREATE TABLE IF NOT EXISTS platform.invoices (
++    id                    UUID           PRIMARY KEY DEFAULT gen_random_uuid(),
++    tenant_id             UUID           NOT NULL REFERENCES platform.tenants(id) ON DELETE RESTRICT,
++    invoice_number        VARCHAR(40)    NOT NULL UNIQUE,
++    currency              VARCHAR(3)     NOT NULL DEFAULT 'USD',
++    amount                DECIMAL(14,2)  NOT NULL,
++    status                VARCHAR(20)    NOT NULL DEFAULT 'Draft',
++    billing_period_start  DATE           NOT NULL,
++    billing_period_end    DATE           NOT NULL,
++    due_date              DATE           NOT NULL,
++    issued_at             TIMESTAMPTZ,
++    paid_at               TIMESTAMPTZ,
++    notes                 TEXT,
++    created_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
++    updated_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
++    created_by            UUID,
++    updated_by            UUID,
++    is_deleted            BOOLEAN        NOT NULL DEFAULT FALSE,
++    deleted_at            TIMESTAMPTZ,
++    deleted_by            UUID
++);
++
++CREATE INDEX IF NOT EXISTS ix_platform_invoices_tenant
++    ON platform.invoices (tenant_id, status);
++CREATE INDEX IF NOT EXISTS ix_platform_invoices_due
++    ON platform.invoices (due_date) WHERE status IN ('Issued', 'Overdue');
++
++CREATE TABLE IF NOT EXISTS platform.payments (
++    id                UUID           PRIMARY KEY DEFAULT gen_random_uuid(),
++    invoice_id        UUID           NOT NULL REFERENCES platform.invoices(id) ON DELETE RESTRICT,
++    tenant_id         UUID           NOT NULL REFERENCES platform.tenants(id) ON DELETE RESTRICT,
++    currency          VARCHAR(3)     NOT NULL DEFAULT 'USD',
++    amount            DECIMAL(14,2)  NOT NULL,
++    payment_method    VARCHAR(40)    NOT NULL DEFAULT 'BankTransfer',
++    reference_number  VARCHAR(120),
++    received_at       TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
++    recorded_by       VARCHAR(256),
++    notes             TEXT,
++    created_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW()
++);
++
++CREATE INDEX IF NOT EXISTS ix_platform_payments_invoice
++    ON platform.payments (invoice_id);
++
++-- 7. Platform Announcements
++CREATE TABLE IF NOT EXISTS platform.announcements (
++    id                UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
++    title             VARCHAR(200)  NOT NULL,
++    body              TEXT          NOT NULL,
++    severity          VARCHAR(20)   NOT NULL DEFAULT 'Info',
++    target_scope      VARCHAR(30)   NOT NULL DEFAULT 'AllTenants',
++    target_tenant_id  UUID          REFERENCES platform.tenants(id) ON DELETE SET NULL,
++    is_active         BOOLEAN       NOT NULL DEFAULT TRUE,
++    starts_at         TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
++    ends_at           TIMESTAMPTZ,
++    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
++    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
++    created_by        UUID,
++    updated_by        UUID,
++    is_deleted        BOOLEAN       NOT NULL DEFAULT FALSE,
++    deleted_at        TIMESTAMPTZ,
++    deleted_by        UUID
++);
++
++CREATE INDEX IF NOT EXISTS ix_platform_announcements_active
++    ON platform.announcements (is_active, starts_at DESC);
++
++-- 8. Platform Feature Flags & Maintenance Mode
++CREATE TABLE IF NOT EXISTS platform.feature_flags (
++    id                  UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
++    key                 VARCHAR(100)  NOT NULL UNIQUE,
++    name                VARCHAR(160)  NOT NULL,
++    description         TEXT,
++    is_enabled          BOOLEAN       NOT NULL DEFAULT FALSE,
++    rollout_percentage  INT           NOT NULL DEFAULT 100,
++    target_tenant_ids   UUID[]        NOT NULL DEFAULT '{}',
++    created_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
++    updated_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
++    created_by          UUID,
++    updated_by          UUID,
++    is_deleted          BOOLEAN       NOT NULL DEFAULT FALSE,
++    deleted_at          TIMESTAMPTZ,
++    deleted_by          UUID
++);
++
++INSERT INTO platform.feature_flags (key, name, description, is_enabled, rollout_percentage)
++VALUES
++    ('platform.maintenance_mode', 'Global Maintenance Mode',
++     'When enabled, all non-SuperAdmin API requests receive HTTP 503 Maintenance Mode.', FALSE, 100),
++    ('onboarding.self_service_wizard', 'Self-Service NGO Onboarding Wizard',
++     'Enables public 4-step self-registration flow for new NGOs.', TRUE, 100),
++    ('billing.etb_invoicing', 'ETB Local Currency Invoicing',
++     'Enables Ethiopian Birr (ETB) billing and Chapa/Telebirr payment tracking.', TRUE, 100)
++ON CONFLICT (key) DO NOTHING;
++
++-- 9. Grant DML on platform tables & sequences to app role (idempotent)
++DO $$ BEGIN
++  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'ethelpms_app') THEN
++    GRANT SELECT, INSERT, UPDATE, DELETE
++      ON ALL TABLES IN SCHEMA platform TO ethelpms_app;
++    GRANT USAGE, SELECT
++      ON ALL SEQUENCES IN SCHEMA platform TO ethelpms_app;
++  END IF;
++END $$;
+diff --git a/src/Host/NGO.PMS.API/Middleware/ModuleAccessMiddleware.cs b/src/Host/NGO.PMS.API/Middleware/ModuleAccessMiddleware.cs
+index a53de19..5851a44 100644
+--- a/src/Host/NGO.PMS.API/Middleware/ModuleAccessMiddleware.cs
++++ b/src/Host/NGO.PMS.API/Middleware/ModuleAccessMiddleware.cs
+@@ -1,3 +1,4 @@
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
+ using NGO.PMS.SharedKernel.Authorization;
+ using NGO.PMS.SharedKernel.MultiTenancy;
+ 
+@@ -76,6 +77,23 @@ public sealed class ModuleAccessMiddleware(RequestDelegate next)
+ 
+         if (moduleName is not null)
+         {
++            var maintenanceState = context.RequestServices.GetService<IPlatformMaintenanceState>();
++            if (maintenanceState is not null && await maintenanceState.IsModuleGloballyDisabledAsync(moduleName, context.RequestAborted))
++            {
++                var customMsg = await maintenanceState.GetModuleMaintenanceMessageAsync(moduleName, context.RequestAborted);
++                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
++                context.Response.ContentType = "application/json";
++                await context.Response.WriteAsJsonAsync(new
++                {
++                    success = false,
++                    code = "MODULE_MAINTENANCE",
++                    message = string.IsNullOrWhiteSpace(customMsg)
++                        ? $"Module '{moduleName}' is temporarily unavailable for platform maintenance."
++                        : customMsg
++                });
++                return;
++            }
++
+             var tenantAccessor = context.RequestServices.GetService<ITenantContextAccessor>();
+             var tenant = tenantAccessor?.CurrentTenant;
+ 
+diff --git a/src/Host/NGO.PMS.API/Middleware/TenantContextMiddleware.cs b/src/Host/NGO.PMS.API/Middleware/TenantContextMiddleware.cs
+index c15015e..b0bd6e9 100644
+--- a/src/Host/NGO.PMS.API/Middleware/TenantContextMiddleware.cs
++++ b/src/Host/NGO.PMS.API/Middleware/TenantContextMiddleware.cs
+@@ -1,10 +1,11 @@
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
+ using NGO.PMS.SharedKernel.MultiTenancy;
+ 
+ namespace NGO.PMS.API.Middleware;
+ 
+ /// <summary>
+-/// Validates that the resolved tenant is active (or in valid Trial / ReadOnly TrialExpired mode)
+-/// before allowing request execution.
++/// Validates platform maintenance mode and tenant operational state
++/// (Active, Trial, ReadOnly TrialExpired, ReadOnly Paused, Suspended/Decommissioned).
+ /// </summary>
+ public sealed class TenantContextMiddleware(RequestDelegate next)
+ {
+@@ -18,18 +19,53 @@ public sealed class TenantContextMiddleware(RequestDelegate next)
+             !path.StartsWith("/api/v1/platform") &&
+             !path.StartsWith("/health"))
+         {
++            var isSuperAdmin = context.User.Claims.Any(c =>
++                c.Type == "roles" && string.Equals(c.Value, "SuperAdmin", StringComparison.OrdinalIgnoreCase));
++
++            if (!isSuperAdmin)
++            {
++                var maintenanceState = context.RequestServices.GetService<IPlatformMaintenanceState>();
++                if (maintenanceState is not null && await maintenanceState.IsMaintenanceModeEnabledAsync(context.RequestAborted))
++                {
++                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
++                    context.Response.ContentType = "application/json";
++                    await context.Response.WriteAsJsonAsync(new
++                    {
++                        success = false,
++                        code = "PLATFORM_MAINTENANCE",
++                        message = "EthelPMS is currently undergoing scheduled maintenance. Please try again shortly."
++                    });
++                    return;
++                }
++            }
++
+             var tenantAccessor = context.RequestServices.GetService<ITenantContextAccessor>();
+             var tenant = tenantAccessor?.CurrentTenant;
+ 
+             if (tenant is not null)
+             {
+-                if (string.Equals(tenant.Status, "TrialExpired", StringComparison.OrdinalIgnoreCase))
++                var isSafeMethod = HttpMethods.IsGet(context.Request.Method)
++                    || HttpMethods.IsHead(context.Request.Method)
++                    || HttpMethods.IsOptions(context.Request.Method);
++
++                if (string.Equals(tenant.Status, "Paused", StringComparison.OrdinalIgnoreCase))
++                {
++                    if (!isSafeMethod)
++                    {
++                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
++                        context.Response.ContentType = "application/json";
++                        await context.Response.WriteAsJsonAsync(new
++                        {
++                            success = false,
++                            code = "TENANT_PAUSED",
++                            message = "This organization workspace is currently paused in read-only mode by platform administration."
++                        });
++                        return;
++                    }
++                }
++                else if (string.Equals(tenant.Status, "TrialExpired", StringComparison.OrdinalIgnoreCase))
+                 {
+                     var isReadOnly = string.Equals(tenant.TrialLockMode, "ReadOnly", StringComparison.OrdinalIgnoreCase);
+-                    var isSafeMethod = HttpMethods.IsGet(context.Request.Method)
+-                        || HttpMethods.IsHead(context.Request.Method)
+-                        || HttpMethods.IsOptions(context.Request.Method);
+-
+                     if (!isReadOnly || !isSafeMethod)
+                     {
+                         context.Response.StatusCode = StatusCodes.Status403Forbidden;
+diff --git a/src/Host/NGO.PMS.API/Program.cs b/src/Host/NGO.PMS.API/Program.cs
+index 424cefd..189294f 100644
+--- a/src/Host/NGO.PMS.API/Program.cs
++++ b/src/Host/NGO.PMS.API/Program.cs
+@@ -659,6 +659,11 @@ try
+         "platform-purge-abandoned-onboarding",
+         job => job.ExecuteAsync(CancellationToken.None),
+         Cron.Daily(3, 30));
++
++    RecurringJob.AddOrUpdate<NGO.PMS.PlatformAdmin.Infrastructure.Jobs.TenantDailyUsageSnapshotJob>(
++        "platform-tenant-daily-usage-snapshot",
++        job => job.ExecuteAsync(CancellationToken.None),
++        Cron.Daily(2, 15));
+ }
+ catch (Exception ex) when (ex is Hangfire.PostgreSql.PostgreSqlDistributedLockException
+                                or Npgsql.NpgsqlException
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/AuditLogsController.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/AuditLogsController.cs
+new file mode 100644
+index 0000000..593d3b9
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/AuditLogsController.cs
+@@ -0,0 +1,157 @@
++using System.Text;
++using Dapper;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.Extensions.Configuration;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.API.Controllers;
++
++[ApiController]
++[Route("api/v1/platform/audit-logs")]
++[Authorize(Policy = "SuperAdmin")]
++public class AuditLogsController(IConfiguration configuration) : ControllerBase
++{
++    [HttpGet]
++    public async Task<IActionResult> Search(
++        [FromQuery] Guid? tenantId = null,
++        [FromQuery] string? schemaName = null,
++        [FromQuery] string? tableName = null,
++        [FromQuery] string? operation = null,
++        [FromQuery] string? userEmail = null,
++        [FromQuery] string? search = null,
++        [FromQuery] DateTimeOffset? from = null,
++        [FromQuery] DateTimeOffset? to = null,
++        [FromQuery] int page = 1,
++        [FromQuery] int pageSize = 50,
++        CancellationToken ct = default)
++    {
++        page = Math.Max(1, page);
++        pageSize = Math.Clamp(pageSize, 1, 200);
++
++        var (where, parameters) = BuildFilter(tenantId, schemaName, tableName, operation, userEmail, search, from, to);
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var totalCount = await conn.ExecuteScalarAsync<int>(
++            $"SELECT COUNT(1) FROM audit.audit_logs a {where}",
++            parameters);
++
++        parameters.Add("PageSize", pageSize);
++        parameters.Add("Offset", (page - 1) * pageSize);
++
++        var items = await conn.QueryAsync<AuditLogEntryRow>(
++            $"""
++            SELECT a.id AS Id,
++                   a.schema_name AS SchemaName,
++                   a.table_name AS TableName,
++                   a.entity_id AS EntityId,
++                   a.operation AS Operation,
++                   a.changed_columns AS ChangedColumns,
++                   a.old_values::text AS OldValues,
++                   a.new_values::text AS NewValues,
++                   a.user_id AS UserId,
++                   a.user_email AS UserEmail,
++                   a.organization_id AS OrganizationId,
++                   t.name AS TenantName,
++                   a.correlation_id AS CorrelationId,
++                   a.ip_address AS IpAddress,
++                   a.timestamp AS Timestamp
++            FROM audit.audit_logs a
++            LEFT JOIN platform.tenants t ON t.id = a.organization_id
++            {where}
++            ORDER BY a.timestamp DESC
++            LIMIT @PageSize OFFSET @Offset
++            """,
++            parameters);
++
++        return Ok(new { items, totalCount, page, pageSize });
++    }
++
++    [HttpGet("export.csv")]
++    public async Task<IActionResult> ExportCsv(
++        [FromQuery] Guid? tenantId = null,
++        [FromQuery] string? schemaName = null,
++        [FromQuery] string? operation = null,
++        [FromQuery] DateTimeOffset? from = null,
++        [FromQuery] DateTimeOffset? to = null,
++        CancellationToken ct = default)
++    {
++        var (where, parameters) = BuildFilter(tenantId, schemaName, null, operation, null, null, from, to);
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var items = await conn.QueryAsync<AuditLogEntryRow>(
++            $"""
++            SELECT a.id AS Id,
++                   a.schema_name AS SchemaName,
++                   a.table_name AS TableName,
++                   a.entity_id AS EntityId,
++                   a.operation AS Operation,
++                   a.user_email AS UserEmail,
++                   a.organization_id AS OrganizationId,
++                   t.name AS TenantName,
++                   a.ip_address AS IpAddress,
++                   a.timestamp AS Timestamp
++            FROM audit.audit_logs a
++            LEFT JOIN platform.tenants t ON t.id = a.organization_id
++            {where}
++            ORDER BY a.timestamp DESC
++            LIMIT 5000
++            """,
++            parameters);
++
++        var sb = new StringBuilder();
++        sb.AppendLine("Id,TimestampUtc,Tenant,Schema,Table,EntityId,Operation,UserEmail,IpAddress");
++        foreach (var r in items)
++        {
++            sb.AppendLine(string.Join(",",
++                r.Id,
++                r.Timestamp.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss"),
++                Csv(r.TenantName ?? r.OrganizationId?.ToString() ?? "Platform"),
++                Csv(r.SchemaName),
++                Csv(r.TableName),
++                Csv(r.EntityId),
++                Csv(r.Operation),
++                Csv(r.UserEmail),
++                Csv(r.IpAddress)));
++        }
++
++        return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"ethelpms-audit-logs-{DateTime.UtcNow:yyyyMMdd}.csv");
++    }
++
++    private static (string Where, DynamicParameters Parameters) BuildFilter(
++        Guid? tenantId, string? schemaName, string? tableName, string? operation,
++        string? userEmail, string? search, DateTimeOffset? from, DateTimeOffset? to)
++    {
++        var clauses = new List<string>();
++        var p = new DynamicParameters();
++
++        if (tenantId.HasValue) { clauses.Add("a.organization_id = @TenantId"); p.Add("TenantId", tenantId.Value); }
++        if (!string.IsNullOrWhiteSpace(schemaName)) { clauses.Add("a.schema_name = @SchemaName"); p.Add("SchemaName", schemaName.Trim()); }
++        if (!string.IsNullOrWhiteSpace(tableName)) { clauses.Add("a.table_name ILIKE @TableName"); p.Add("TableName", $"%{tableName.Trim()}%"); }
++        if (!string.IsNullOrWhiteSpace(operation)) { clauses.Add("a.operation = @Operation"); p.Add("Operation", operation.Trim().ToUpperInvariant()); }
++        if (!string.IsNullOrWhiteSpace(userEmail)) { clauses.Add("a.user_email ILIKE @UserEmail"); p.Add("UserEmail", $"%{userEmail.Trim()}%"); }
++        if (!string.IsNullOrWhiteSpace(search))
++        {
++            clauses.Add("(a.entity_id ILIKE @Search OR a.table_name ILIKE @Search OR a.user_email ILIKE @Search)");
++            p.Add("Search", $"%{search.Trim()}%");
++        }
++        if (from.HasValue) { clauses.Add("a.timestamp >= @From"); p.Add("From", from.Value); }
++        if (to.HasValue) { clauses.Add("a.timestamp <= @To"); p.Add("To", to.Value); }
++
++        var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : string.Empty;
++        return (where, p);
++    }
++
++    private static string Csv(string? val) =>
++        $"\"{(val ?? string.Empty).Replace("\"", "\"\"")}\"";
++
++    private sealed record AuditLogEntryRow(
++        long Id, string SchemaName, string TableName, string EntityId, string Operation,
++        string[]? ChangedColumns, string? OldValues, string? NewValues,
++        Guid? UserId, string? UserEmail, Guid? OrganizationId, string? TenantName,
++        string? CorrelationId, string? IpAddress, DateTimeOffset Timestamp);
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/BillingController.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/BillingController.cs
+new file mode 100644
+index 0000000..1bf37e5
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/BillingController.cs
+@@ -0,0 +1,259 @@
++using System.Security.Claims;
++using Dapper;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.Extensions.Configuration;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.API.Controllers;
++
++[ApiController]
++[Route("api/v1/platform/billing")]
++[Authorize(Policy = "SuperAdmin")]
++public class BillingController(IConfiguration configuration) : ControllerBase
++{
++    [HttpGet("summary")]
++    public async Task<IActionResult> Summary(CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var totals = await conn.QueryAsync<CurrencySummaryRow>(
++            """
++            SELECT currency AS Currency,
++                   COALESCE(SUM(CASE WHEN status <> 'Void' THEN amount ELSE 0 END), 0) AS TotalBilled,
++                   COALESCE(SUM(CASE WHEN status = 'Paid' THEN amount ELSE 0 END), 0) AS TotalCollected,
++                   COALESCE(SUM(CASE WHEN status IN ('Issued', 'Overdue') THEN amount ELSE 0 END), 0) AS Outstanding,
++                   COUNT(1) FILTER (WHERE status = 'Overdue' OR (status = 'Issued' AND due_date < CURRENT_DATE))::int AS OverdueCount
++            FROM platform.invoices
++            WHERE is_deleted = false
++            GROUP BY currency
++            ORDER BY currency
++            """);
++
++        return Ok(totals);
++    }
++
++    [HttpGet("invoices")]
++    public async Task<IActionResult> ListInvoices(
++        [FromQuery] Guid? tenantId = null,
++        [FromQuery] string? status = null,
++        [FromQuery] int page = 1,
++        [FromQuery] int pageSize = 25,
++        CancellationToken ct = default)
++    {
++        page = Math.Max(1, page);
++        pageSize = Math.Clamp(pageSize, 1, 100);
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var where = "WHERE i.is_deleted = false";
++        if (tenantId.HasValue) where += " AND i.tenant_id = @TenantId";
++        if (!string.IsNullOrWhiteSpace(status)) where += " AND i.status = @Status";
++
++        var totalCount = await conn.ExecuteScalarAsync<int>(
++            $"SELECT COUNT(1) FROM platform.invoices i {where}",
++            new { TenantId = tenantId, Status = status });
++
++        var items = await conn.QueryAsync<InvoiceRow>(
++            $"""
++            SELECT i.id AS Id,
++                   i.tenant_id AS TenantId,
++                   t.name AS TenantName,
++                   t.slug AS TenantSlug,
++                   i.invoice_number AS InvoiceNumber,
++                   i.currency AS Currency,
++                   i.amount AS Amount,
++                   i.status AS Status,
++                   i.billing_period_start AS BillingPeriodStart,
++                   i.billing_period_end AS BillingPeriodEnd,
++                   i.due_date AS DueDate,
++                   i.issued_at AS IssuedAt,
++                   i.paid_at AS PaidAt,
++                   i.notes AS Notes,
++                   COALESCE((SELECT SUM(p.amount) FROM platform.payments p WHERE p.invoice_id = i.id), 0) AS PaidAmount,
++                   i.created_at AS CreatedAt
++            FROM platform.invoices i
++            JOIN platform.tenants t ON t.id = i.tenant_id
++            {where}
++            ORDER BY i.created_at DESC
++            LIMIT @PageSize OFFSET @Offset
++            """,
++            new { TenantId = tenantId, Status = status, PageSize = pageSize, Offset = (page - 1) * pageSize });
++
++        return Ok(new { items, totalCount, page, pageSize });
++    }
++
++    [HttpPost("invoices")]
++    public async Task<IActionResult> CreateInvoice([FromBody] CreateInvoiceRequest request, CancellationToken ct)
++    {
++        if (request.Amount <= 0)
++            return BadRequest(new { message = "Invoice amount must be greater than zero." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var seq = await conn.ExecuteScalarAsync<long>("SELECT nextval('platform.invoice_number_seq')");
++        var invoiceNumber = $"INV-{DateTime.UtcNow:yyyyMM}-{seq:D4}";
++        var id = Guid.NewGuid();
++        var status = request.IssueImmediately ? "Issued" : "Draft";
++        var issuedAt = request.IssueImmediately ? DateTimeOffset.UtcNow : (DateTimeOffset?)null;
++
++        await conn.ExecuteAsync(
++            """
++            INSERT INTO platform.invoices
++                (id, tenant_id, invoice_number, currency, amount, status, billing_period_start, billing_period_end, due_date, issued_at, notes)
++            VALUES
++                (@Id, @TenantId, @InvoiceNumber, @Currency, @Amount, @Status, @Start, @End, @DueDate, @IssuedAt, @Notes)
++            """,
++            new
++            {
++                Id = id,
++                request.TenantId,
++                InvoiceNumber = invoiceNumber,
++                Currency = string.IsNullOrWhiteSpace(request.Currency) ? "USD" : request.Currency.Trim().ToUpperInvariant(),
++                request.Amount,
++                Status = status,
++                Start = request.BillingPeriodStart.ToDateTime(TimeOnly.MinValue),
++                End = request.BillingPeriodEnd.ToDateTime(TimeOnly.MinValue),
++                DueDate = request.DueDate.ToDateTime(TimeOnly.MinValue),
++                IssuedAt = issuedAt,
++                request.Notes
++            });
++
++        return Created(string.Empty, new { id, invoiceNumber, status });
++    }
++
++    [HttpPost("invoices/{id:guid}/issue")]
++    public async Task<IActionResult> IssueInvoice(Guid id, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var rows = await conn.ExecuteAsync(
++            "UPDATE platform.invoices SET status = 'Issued', issued_at = NOW(), updated_at = NOW() WHERE id = @Id AND status = 'Draft' AND is_deleted = false",
++            new { Id = id });
++
++        if (rows == 0) return BadRequest(new { message = "Invoice not found or not in Draft status." });
++        return Ok(new { success = true, status = "Issued" });
++    }
++
++    [HttpPost("invoices/{id:guid}/void")]
++    public async Task<IActionResult> VoidInvoice(Guid id, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var rows = await conn.ExecuteAsync(
++            "UPDATE platform.invoices SET status = 'Void', updated_at = NOW() WHERE id = @Id AND status <> 'Paid' AND is_deleted = false",
++            new { Id = id });
++
++        if (rows == 0) return BadRequest(new { message = "Invoice not found or already Paid." });
++        return Ok(new { success = true, status = "Void" });
++    }
++
++    [HttpGet("invoices/{id:guid}/payments")]
++    public async Task<IActionResult> ListPayments(Guid id, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var payments = await conn.QueryAsync<PaymentRow>(
++            """
++            SELECT id AS Id, invoice_id AS InvoiceId, currency AS Currency, amount AS Amount,
++                   payment_method AS PaymentMethod, reference_number AS ReferenceNumber,
++                   received_at AS ReceivedAt, recorded_by AS RecordedBy, notes AS Notes
++            FROM platform.payments
++            WHERE invoice_id = @InvoiceId
++            ORDER BY received_at DESC
++            """,
++            new { InvoiceId = id });
++
++        return Ok(payments);
++    }
++
++    [HttpPost("invoices/{id:guid}/payments")]
++    public async Task<IActionResult> RecordPayment(Guid id, [FromBody] RecordPaymentRequest request, CancellationToken ct)
++    {
++        if (request.Amount <= 0)
++            return BadRequest(new { message = "Payment amount must be greater than zero." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var invoice = await conn.QueryFirstOrDefaultAsync<InvoiceLookupRow>(
++            "SELECT id AS Id, tenant_id AS TenantId, currency AS Currency, amount AS Amount, status AS Status FROM platform.invoices WHERE id = @Id AND is_deleted = false",
++            new { Id = id });
++
++        if (invoice is null) return NotFound(new { message = "Invoice not found." });
++        if (invoice.Status == "Void") return BadRequest(new { message = "Cannot record payment on a voided invoice." });
++
++        var paymentId = Guid.NewGuid();
++        var recordedBy = User.FindFirstValue("email") ?? "superadmin";
++
++        await conn.ExecuteAsync(
++            """
++            INSERT INTO platform.payments
++                (id, invoice_id, tenant_id, currency, amount, payment_method, reference_number, received_at, recorded_by, notes)
++            VALUES
++                (@Id, @InvoiceId, @TenantId, @Currency, @Amount, @Method, @Ref, @ReceivedAt, @RecordedBy, @Notes)
++            """,
++            new
++            {
++                Id = paymentId,
++                InvoiceId = invoice.Id,
++                invoice.TenantId,
++                invoice.Currency,
++                request.Amount,
++                Method = string.IsNullOrWhiteSpace(request.PaymentMethod) ? "BankTransfer" : request.PaymentMethod.Trim(),
++                Ref = request.ReferenceNumber?.Trim(),
++                ReceivedAt = request.ReceivedAt ?? DateTimeOffset.UtcNow,
++                RecordedBy = recordedBy,
++                request.Notes
++            });
++
++        var totalPaid = await conn.ExecuteScalarAsync<decimal>(
++            "SELECT COALESCE(SUM(amount), 0) FROM platform.payments WHERE invoice_id = @InvoiceId",
++            new { InvoiceId = invoice.Id });
++
++        var newStatus = invoice.Status;
++        if (totalPaid >= invoice.Amount)
++        {
++            newStatus = "Paid";
++            await conn.ExecuteAsync(
++                "UPDATE platform.invoices SET status = 'Paid', paid_at = NOW(), updated_at = NOW() WHERE id = @Id",
++                new { Id = invoice.Id });
++        }
++
++        return Created(string.Empty, new { id = paymentId, totalPaid, invoiceStatus = newStatus });
++    }
++
++    private sealed record InvoiceLookupRow(Guid Id, Guid TenantId, string Currency, decimal Amount, string Status);
++    private sealed record CurrencySummaryRow(string Currency, decimal TotalBilled, decimal TotalCollected, decimal Outstanding, int OverdueCount);
++    private sealed record InvoiceRow(
++        Guid Id, Guid TenantId, string TenantName, string TenantSlug, string InvoiceNumber,
++        string Currency, decimal Amount, string Status, DateTime BillingPeriodStart, DateTime BillingPeriodEnd,
++        DateTime DueDate, DateTimeOffset? IssuedAt, DateTimeOffset? PaidAt, string? Notes,
++        decimal PaidAmount, DateTimeOffset CreatedAt);
++    private sealed record PaymentRow(
++        Guid Id, Guid InvoiceId, string Currency, decimal Amount, string PaymentMethod,
++        string? ReferenceNumber, DateTimeOffset ReceivedAt, string? RecordedBy, string? Notes);
++}
++
++public record CreateInvoiceRequest(
++    Guid TenantId,
++    string Currency,
++    decimal Amount,
++    DateOnly BillingPeriodStart,
++    DateOnly BillingPeriodEnd,
++    DateOnly DueDate,
++    bool IssueImmediately = true,
++    string? Notes = null);
++
++public record RecordPaymentRequest(
++    decimal Amount,
++    string PaymentMethod,
++    string? ReferenceNumber = null,
++    DateTimeOffset? ReceivedAt = null,
++    string? Notes = null);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/ModulesController.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/ModulesController.cs
+index aa237a7..a812a25 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/ModulesController.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/ModulesController.cs
+@@ -1,8 +1,13 @@
+ using MediatR;
+ using Microsoft.AspNetCore.Authorization;
+ using Microsoft.AspNetCore.Mvc;
++using Microsoft.EntityFrameworkCore;
++using NGO.PMS.PlatformAdmin.Application;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
+ using NGO.PMS.PlatformAdmin.Application.Tenants.Commands.ToggleModule;
+ using NGO.PMS.PlatformAdmin.Application.Tenants.Queries.ListTenantModules;
++using NGO.PMS.PlatformAdmin.Domain.Constants;
++using NGO.PMS.PlatformAdmin.Domain.Entities;
+ 
+ namespace NGO.PMS.PlatformAdmin.API.Controllers;
+ 
+@@ -12,7 +17,18 @@ namespace NGO.PMS.PlatformAdmin.API.Controllers;
+ public class ModulesController : ControllerBase
+ {
+     private readonly ISender _mediator;
+-    public ModulesController(ISender mediator) => _mediator = mediator;
++    private readonly IPlatformDbContext _db;
++    private readonly ITenantCacheInvalidator _cacheInvalidator;
++
++    public ModulesController(
++        ISender mediator,
++        IPlatformDbContext db,
++        ITenantCacheInvalidator cacheInvalidator)
++    {
++        _mediator = mediator;
++        _db = db;
++        _cacheInvalidator = cacheInvalidator;
++    }
+ 
+     [HttpGet]
+     public async Task<IActionResult> List(Guid tenantId, CancellationToken ct)
+@@ -28,6 +44,57 @@ public class ModulesController : ControllerBase
+         await _mediator.Send(new ToggleModuleCommand(tenantId, moduleName, request.Enabled), ct);
+         return Ok(new { success = true, message = $"Module '{moduleName}' {(request.Enabled ? "enabled" : "disabled")}." });
+     }
++
++    [HttpPut("bulk")]
++    public async Task<IActionResult> BulkUpdate(
++        Guid tenantId, [FromBody] BulkToggleModulesRequest request, CancellationToken ct)
++    {
++        var tenantExists = await _db.Tenants.AnyAsync(t => t.Id == tenantId, ct);
++        if (!tenantExists) return NotFound(new { message = "Tenant not found." });
++
++        var existing = await _db.TenantModules
++            .Where(m => m.TenantId == tenantId)
++            .ToListAsync(ct);
++
++        var now = DateTimeOffset.UtcNow;
++        var updated = 0;
++
++        foreach (var item in request.Modules)
++        {
++            if (!PlatformModules.IsValid(item.ModuleName)) continue;
++            if (!item.Enabled && PlatformModules.CoreLocked.Contains(item.ModuleName, StringComparer.OrdinalIgnoreCase)) continue;
++
++            var mod = existing.FirstOrDefault(m => m.ModuleName.Equals(item.ModuleName, StringComparison.OrdinalIgnoreCase));
++            if (mod is null)
++            {
++                _db.TenantModules.Add(new TenantModule
++                {
++                    TenantId = tenantId,
++                    ModuleName = item.ModuleName,
++                    IsEnabled = item.Enabled,
++                    IsOverride = true,
++                    OverrideReason = request.Reason,
++                    EnabledAt = item.Enabled ? now : null,
++                    DisabledAt = item.Enabled ? null : now
++                });
++            }
++            else
++            {
++                mod.IsEnabled = item.Enabled;
++                mod.IsOverride = true;
++                mod.OverrideReason = request.Reason;
++                if (item.Enabled) { mod.EnabledAt = now; mod.DisabledAt = null; }
++                else { mod.DisabledAt = now; }
++            }
++            updated++;
++        }
++
++        await _db.SaveChangesAsync(ct);
++        _cacheInvalidator.Invalidate(tenantId);
++        return Ok(new { success = true, updatedCount = updated });
++    }
+ }
+ 
+ public record ToggleModuleRequest(bool Enabled);
++public record BulkModuleToggleItem(string ModuleName, bool Enabled);
++public record BulkToggleModulesRequest(List<BulkModuleToggleItem> Modules, string? Reason = null);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/OperationsController.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/OperationsController.cs
+new file mode 100644
+index 0000000..b2c164f
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/OperationsController.cs
+@@ -0,0 +1,269 @@
++using Dapper;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.Extensions.Configuration;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.API.Controllers;
++
++[ApiController]
++[Route("api/v1/platform/operations")]
++[Authorize(Policy = "SuperAdmin")]
++public class OperationsController(
++    IConfiguration configuration,
++    IPlatformMaintenanceState maintenanceState) : ControllerBase
++{
++    // ── Maintenance Mode ────────────────────────────────────────
++    [HttpGet("maintenance")]
++    public async Task<IActionResult> GetMaintenance(CancellationToken ct)
++    {
++        var enabled = await maintenanceState.IsMaintenanceModeEnabledAsync(ct);
++        return Ok(new { enabled });
++    }
++
++    [HttpPut("maintenance")]
++    public async Task<IActionResult> SetMaintenance([FromBody] SetMaintenanceRequest request, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        await conn.ExecuteAsync(
++            """
++            INSERT INTO platform.feature_flags (key, name, description, is_enabled, rollout_percentage)
++            VALUES ('platform.maintenance_mode', 'Global Maintenance Mode', 'Platform-wide maintenance gate.', @Enabled, 100)
++            ON CONFLICT (key) DO UPDATE SET is_enabled = @Enabled, updated_at = NOW()
++            """,
++            new { request.Enabled });
++
++        maintenanceState.Invalidate();
++        return Ok(new { success = true, enabled = request.Enabled });
++    }
++
++    // ── Feature Flags ───────────────────────────────────────────
++    [HttpGet("feature-flags")]
++    public async Task<IActionResult> ListFeatureFlags(CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var flags = await conn.QueryAsync<FeatureFlagRow>(
++            """
++            SELECT id AS Id, key AS Key, name AS Name, description AS Description,
++                   is_enabled AS IsEnabled, rollout_percentage AS RolloutPercentage,
++                   updated_at AS UpdatedAt
++            FROM platform.feature_flags
++            WHERE is_deleted = false
++            ORDER BY key ASC
++            """);
++
++        return Ok(flags);
++    }
++
++    [HttpPost("feature-flags")]
++    public async Task<IActionResult> CreateFeatureFlag([FromBody] CreateFeatureFlagRequest request, CancellationToken ct)
++    {
++        if (string.IsNullOrWhiteSpace(request.Key) || string.IsNullOrWhiteSpace(request.Name))
++            return BadRequest(new { message = "Flag key and name are required." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var id = Guid.NewGuid();
++        await conn.ExecuteAsync(
++            """
++            INSERT INTO platform.feature_flags (id, key, name, description, is_enabled, rollout_percentage)
++            VALUES (@Id, @Key, @Name, @Description, @IsEnabled, @RolloutPercentage)
++            """,
++            new
++            {
++                Id = id,
++                Key = request.Key.Trim().ToLowerInvariant(),
++                Name = request.Name.Trim(),
++                request.Description,
++                request.IsEnabled,
++                RolloutPercentage = Math.Clamp(request.RolloutPercentage, 0, 100)
++            });
++
++        maintenanceState.Invalidate();
++        return Created(string.Empty, new { id, key = request.Key.Trim().ToLowerInvariant() });
++    }
++
++    [HttpPut("feature-flags/{key}")]
++    public async Task<IActionResult> UpdateFeatureFlag(string key, [FromBody] UpdateFeatureFlagRequest request, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var rows = await conn.ExecuteAsync(
++            """
++            UPDATE platform.feature_flags
++            SET is_enabled = @IsEnabled,
++                rollout_percentage = COALESCE(@RolloutPercentage, rollout_percentage),
++                description = COALESCE(@Description, description),
++                updated_at = NOW()
++            WHERE key = @Key AND is_deleted = false
++            """,
++            new
++            {
++                Key = key,
++                request.IsEnabled,
++                request.RolloutPercentage,
++                request.Description
++            });
++
++        if (rows == 0) return NotFound(new { message = $"Feature flag '{key}' not found." });
++        maintenanceState.Invalidate();
++        return Ok(new { success = true, key, isEnabled = request.IsEnabled });
++    }
++
++    // ── Global Module Catalog / Kill-Switch ─────────────────────
++    [HttpGet("module-catalog")]
++    public async Task<IActionResult> ListModuleCatalog(CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var modules = await conn.QueryAsync<ModuleCatalogRow>(
++            """
++            SELECT module_name AS ModuleName, display_name AS DisplayName, category AS Category,
++                   is_core AS IsCore, globally_enabled AS GloballyEnabled,
++                   maintenance_message AS MaintenanceMessage, sort_order AS SortOrder, updated_at AS UpdatedAt
++            FROM platform.module_catalog
++            ORDER BY sort_order ASC, display_name ASC
++            """);
++
++        return Ok(modules);
++    }
++
++    [HttpPut("module-catalog/{moduleName}")]
++    public async Task<IActionResult> UpdateModuleCatalog(
++        string moduleName, [FromBody] UpdateModuleCatalogRequest request, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var isCore = await conn.ExecuteScalarAsync<bool?>(
++            "SELECT is_core FROM platform.module_catalog WHERE module_name = @ModuleName",
++            new { ModuleName = moduleName });
++
++        if (!isCore.HasValue) return NotFound(new { message = $"Module '{moduleName}' not found." });
++        if (isCore.Value && !request.GloballyEnabled)
++            return BadRequest(new { message = $"Core module '{moduleName}' cannot be globally disabled." });
++
++        await conn.ExecuteAsync(
++            """
++            UPDATE platform.module_catalog
++            SET globally_enabled = @GloballyEnabled,
++                maintenance_message = @MaintenanceMessage,
++                updated_at = NOW()
++            WHERE module_name = @ModuleName
++            """,
++            new { ModuleName = moduleName, request.GloballyEnabled, request.MaintenanceMessage });
++
++        maintenanceState.Invalidate();
++        return Ok(new { success = true, moduleName, globallyEnabled = request.GloballyEnabled });
++    }
++
++    // ── Platform Announcements ──────────────────────────────────
++    [HttpGet("announcements")]
++    public async Task<IActionResult> ListAnnouncements(CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var items = await conn.QueryAsync<AnnouncementRow>(
++            """
++            SELECT id AS Id, title AS Title, body AS Body, severity AS Severity,
++                   target_scope AS TargetScope, target_tenant_id AS TargetTenantId,
++                   is_active AS IsActive, starts_at AS StartsAt, ends_at AS EndsAt,
++                   created_at AS CreatedAt
++            FROM platform.announcements
++            WHERE is_deleted = false
++            ORDER BY created_at DESC
++            """);
++
++        return Ok(items);
++    }
++
++    [HttpPost("announcements")]
++    public async Task<IActionResult> CreateAnnouncement([FromBody] CreateAnnouncementRequest request, CancellationToken ct)
++    {
++        if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(request.Body))
++            return BadRequest(new { message = "Title and body are required." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var id = Guid.NewGuid();
++        await conn.ExecuteAsync(
++            """
++            INSERT INTO platform.announcements
++                (id, title, body, severity, target_scope, target_tenant_id, is_active, starts_at, ends_at)
++            VALUES
++                (@Id, @Title, @Body, @Severity, @TargetScope, @TargetTenantId, @IsActive, @StartsAt, @EndsAt)
++            """,
++            new
++            {
++                Id = id,
++                Title = request.Title.Trim(),
++                Body = request.Body.Trim(),
++                Severity = string.IsNullOrWhiteSpace(request.Severity) ? "Info" : request.Severity.Trim(),
++                TargetScope = string.IsNullOrWhiteSpace(request.TargetScope) ? "AllTenants" : request.TargetScope.Trim(),
++                request.TargetTenantId,
++                request.IsActive,
++                StartsAt = request.StartsAt ?? DateTimeOffset.UtcNow,
++                request.EndsAt
++            });
++
++        return Created(string.Empty, new { id });
++    }
++
++    [HttpPut("announcements/{id:guid}")]
++    public async Task<IActionResult> UpdateAnnouncement(Guid id, [FromBody] UpdateAnnouncementRequest request, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var rows = await conn.ExecuteAsync(
++            """
++            UPDATE platform.announcements
++            SET title = COALESCE(@Title, title),
++                body = COALESCE(@Body, body),
++                severity = COALESCE(@Severity, severity),
++                is_active = COALESCE(@IsActive, is_active),
++                ends_at = @EndsAt,
++                updated_at = NOW()
++            WHERE id = @Id AND is_deleted = false
++            """,
++            new { Id = id, request.Title, request.Body, request.Severity, request.IsActive, request.EndsAt });
++
++        if (rows == 0) return NotFound(new { message = "Announcement not found." });
++        return Ok(new { success = true });
++    }
++
++    [HttpDelete("announcements/{id:guid}")]
++    public async Task<IActionResult> DeleteAnnouncement(Guid id, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var rows = await conn.ExecuteAsync(
++            "UPDATE platform.announcements SET is_deleted = true, deleted_at = NOW(), is_active = false WHERE id = @Id AND is_deleted = false",
++            new { Id = id });
++
++        if (rows == 0) return NotFound(new { message = "Announcement not found." });
++        return NoContent();
++    }
++
++    private sealed record FeatureFlagRow(Guid Id, string Key, string Name, string? Description, bool IsEnabled, int RolloutPercentage, DateTimeOffset UpdatedAt);
++    private sealed record ModuleCatalogRow(string ModuleName, string DisplayName, string Category, bool IsCore, bool GloballyEnabled, string? MaintenanceMessage, int SortOrder, DateTimeOffset UpdatedAt);
++    private sealed record AnnouncementRow(Guid Id, string Title, string Body, string Severity, string TargetScope, Guid? TargetTenantId, bool IsActive, DateTimeOffset StartsAt, DateTimeOffset? EndsAt, DateTimeOffset CreatedAt);
++}
++
++public record SetMaintenanceRequest(bool Enabled);
++public record CreateFeatureFlagRequest(string Key, string Name, string? Description, bool IsEnabled, int RolloutPercentage = 100);
++public record UpdateFeatureFlagRequest(bool IsEnabled, int? RolloutPercentage = null, string? Description = null);
++public record UpdateModuleCatalogRequest(bool GloballyEnabled, string? MaintenanceMessage = null);
++public record CreateAnnouncementRequest(string Title, string Body, string Severity = "Info", string TargetScope = "AllTenants", Guid? TargetTenantId = null, bool IsActive = true, DateTimeOffset? StartsAt = null, DateTimeOffset? EndsAt = null);
++public record UpdateAnnouncementRequest(string? Title, string? Body, string? Severity, bool? IsActive, DateTimeOffset? EndsAt);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/PlatformAnalyticsController.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/PlatformAnalyticsController.cs
+new file mode 100644
+index 0000000..0ca5c98
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/PlatformAnalyticsController.cs
+@@ -0,0 +1,254 @@
++using System.Text;
++using Dapper;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.Extensions.Configuration;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.API.Controllers;
++
++[ApiController]
++[Route("api/v1/platform/analytics")]
++[Authorize(Policy = "SuperAdmin")]
++public class PlatformAnalyticsController(IConfiguration configuration) : ControllerBase
++{
++    [HttpGet("overview")]
++    public async Task<IActionResult> GetOverview(CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var statusCounts = (await conn.QueryAsync<StatusCountRow>(
++            "SELECT status AS Status, COUNT(1)::int AS Count FROM platform.tenants WHERE is_deleted = false GROUP BY status"))
++            .ToDictionary(x => x.Status, x => x.Count, StringComparer.OrdinalIgnoreCase);
++
++        var totalTenants = statusCounts.Values.Sum();
++        var activeTenants = statusCounts.GetValueOrDefault("Active");
++        var trialTenants = statusCounts.GetValueOrDefault("Trial");
++        var trialExpiredTenants = statusCounts.GetValueOrDefault("TrialExpired");
++        var suspendedTenants = statusCounts.GetValueOrDefault("Suspended");
++        var pausedTenants = statusCounts.GetValueOrDefault("Paused");
++        var pendingTenants = statusCounts.GetValueOrDefault("Pending")
++            + statusCounts.GetValueOrDefault("PendingActivation")
++            + statusCounts.GetValueOrDefault("PendingApproval");
++
++        var mrr = await conn.QueryFirstOrDefaultAsync<MrrRow>(
++            """
++            SELECT COALESCE(SUM(sp.price_monthly_usd), 0) AS MrrUsd,
++                   COALESCE(SUM(sp.price_monthly_etb), 0) AS MrrEtb
++            FROM platform.tenants t
++            JOIN platform.subscription_packages sp ON sp.id = t.subscription_package_id
++            WHERE t.is_deleted = false AND t.status = 'Active'
++            """) ?? new MrrRow(0, 0);
++
++        var totalUsers = await conn.ExecuteScalarAsync<int>(
++            "SELECT COUNT(1) FROM identity.users WHERE is_deleted = false");
++        var activeUsers = await conn.ExecuteScalarAsync<int>(
++            "SELECT COUNT(1) FROM identity.users WHERE is_deleted = false AND is_active = true");
++        var totalProjects = await conn.ExecuteScalarAsync<int>(
++            "SELECT COUNT(1) FROM projects.projects WHERE is_deleted = false");
++
++        long totalStorageBytes = 0;
++        try
++        {
++            totalStorageBytes = await conn.ExecuteScalarAsync<long>(
++                "SELECT COALESCE(SUM(file_size_bytes), 0) FROM content.documents WHERE is_deleted = false");
++        }
++        catch { /* Optional schema */ }
++
++        var expiringTrials = (await conn.QueryAsync<ExpiringTrialItem>(
++            """
++            SELECT id AS Id, name AS Name, slug AS Slug, admin_email AS AdminEmail,
++                   trial_ends_at AS TrialEndsAt, trial_extended_count AS TrialExtendedCount
++            FROM platform.tenants
++            WHERE is_deleted = false
++              AND status = 'Trial'
++              AND trial_ends_at IS NOT NULL
++              AND trial_ends_at <= NOW() + INTERVAL '7 days'
++            ORDER BY trial_ends_at ASC
++            LIMIT 10
++            """)).ToList();
++
++        var planDistribution = (await conn.QueryAsync<PlanDistributionItem>(
++            """
++            SELECT sp.name AS PackageName,
++                   COUNT(t.id)::int AS TenantCount,
++                   COALESCE(SUM(CASE WHEN t.status = 'Active' THEN sp.price_monthly_usd ELSE 0 END), 0) AS MrrUsd
++            FROM platform.subscription_packages sp
++            LEFT JOIN platform.tenants t ON t.subscription_package_id = sp.id AND t.is_deleted = false
++            GROUP BY sp.id, sp.name
++            ORDER BY TenantCount DESC
++            """)).ToList();
++
++        // Integrate real monitoring.incidents & health_check_results (no duplication)
++        int openIncidents = 0;
++        int criticalIncidents = 0;
++        var healthChecks = new List<HealthSnapshotItem>();
++        try
++        {
++            var inc = await conn.QueryFirstOrDefaultAsync<IncidentCountRow>(
++                """
++                SELECT COUNT(1)::int AS OpenCount,
++                       COUNT(1) FILTER (WHERE severity = 'Critical')::int AS CriticalCount
++                FROM monitoring.incidents
++                WHERE status NOT IN ('Resolved', 'Closed')
++                """) ?? new IncidentCountRow(0, 0);
++            openIncidents = inc.OpenCount;
++            criticalIncidents = inc.CriticalCount;
++
++            healthChecks = (await conn.QueryAsync<HealthSnapshotItem>(
++                """
++                SELECT DISTINCT ON (check_name)
++                       check_name AS CheckName,
++                       status AS Status,
++                       duration_ms AS DurationMs,
++                       checked_at AS CheckedAt
++                FROM monitoring.health_check_results
++                ORDER BY check_name, checked_at DESC
++                """)).ToList();
++        }
++        catch { /* Monitoring tables may not be populated yet */ }
++
++        var trend = (await conn.QueryAsync<DailyTrendPoint>(
++            """
++            SELECT snapshot_date AS Date,
++                   COALESCE(SUM(total_users_count), 0)::int AS TotalUsers,
++                   COALESCE(SUM(active_users_count), 0)::int AS ActiveUsers,
++                   COALESCE(SUM(projects_count), 0)::int AS TotalProjects,
++                   COALESCE(SUM(storage_bytes), 0)::bigint AS StorageBytes
++            FROM platform.tenant_daily_usage
++            WHERE snapshot_date >= CURRENT_DATE - INTERVAL '30 days'
++            GROUP BY snapshot_date
++            ORDER BY snapshot_date ASC
++            """)).ToList();
++
++        var trialPool = activeTenants + trialTenants + trialExpiredTenants;
++        var conversionRate = trialPool > 0 ? Math.Round((decimal)activeTenants / trialPool * 100m, 1) : 0m;
++
++        return Ok(new
++        {
++            totalTenants,
++            activeTenants,
++            trialTenants,
++            trialExpiredTenants,
++            suspendedTenants,
++            pausedTenants,
++            pendingTenants,
++            mrrUsd = mrr.MrrUsd,
++            mrrEtb = mrr.MrrEtb,
++            totalUsers,
++            activeUsers,
++            totalProjects,
++            totalStorageMb = Math.Round(totalStorageBytes / (1024d * 1024d), 2),
++            trialConversionRate = conversionRate,
++            openIncidents,
++            criticalIncidents,
++            statusBreakdown = statusCounts,
++            planDistribution,
++            expiringTrials,
++            healthChecks,
++            dailyTrend = trend
++        });
++    }
++
++    [HttpGet("tenants/{tenantId:guid}")]
++    public async Task<IActionResult> GetTenantAnalytics(Guid tenantId, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var history = (await conn.QueryAsync<DailyTrendPoint>(
++            """
++            SELECT snapshot_date AS Date,
++                   total_users_count AS TotalUsers,
++                   active_users_count AS ActiveUsers,
++                   projects_count AS TotalProjects,
++                   storage_bytes AS StorageBytes
++            FROM platform.tenant_daily_usage
++            WHERE tenant_id = @TenantId
++              AND snapshot_date >= CURRENT_DATE - INTERVAL '30 days'
++            ORDER BY snapshot_date ASC
++            """,
++            new { TenantId = tenantId })).ToList();
++
++        int openIncidents = 0;
++        try
++        {
++            openIncidents = await conn.ExecuteScalarAsync<int>(
++                "SELECT COUNT(1) FROM monitoring.incidents WHERE organization_id = @TenantId AND status NOT IN ('Resolved', 'Closed')",
++                new { TenantId = tenantId });
++        }
++        catch { }
++
++        var billing = await conn.QueryFirstOrDefaultAsync<TenantBillingRow>(
++            """
++            SELECT COALESCE(SUM(amount), 0) AS TotalBilled,
++                   COALESCE(SUM(CASE WHEN status = 'Paid' THEN amount ELSE 0 END), 0) AS TotalPaid,
++                   COUNT(1) FILTER (WHERE status IN ('Issued', 'Overdue'))::int AS UnpaidCount
++            FROM platform.invoices
++            WHERE tenant_id = @TenantId AND is_deleted = false
++            """,
++            new { TenantId = tenantId }) ?? new TenantBillingRow(0, 0, 0);
++
++        return Ok(new
++        {
++            tenantId,
++            openIncidents,
++            totalBilled = billing.TotalBilled,
++            totalPaid = billing.TotalPaid,
++            unpaidInvoices = billing.UnpaidCount,
++            dailyHistory = history
++        });
++    }
++
++    [HttpGet("export.csv")]
++    public async Task<IActionResult> ExportCsv(CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var rows = await conn.QueryAsync<TenantExportRow>(
++            """
++            SELECT t.slug AS Slug,
++                   t.name AS Name,
++                   t.status AS Status,
++                   t.admin_email AS AdminEmail,
++                   sp.name AS PackageName,
++                   sp.price_monthly_usd AS MonthlyUsd,
++                   t.max_users AS MaxUsers,
++                   t.max_projects AS MaxProjects,
++                   t.created_at AS CreatedAt,
++                   (SELECT COUNT(1) FROM identity.users u WHERE u.organization_id = t.id AND u.is_deleted = false)::int AS CurrentUsers,
++                   (SELECT COUNT(1) FROM projects.projects p WHERE p.organization_id = t.id AND p.is_deleted = false)::int AS CurrentProjects
++            FROM platform.tenants t
++            JOIN platform.subscription_packages sp ON sp.id = t.subscription_package_id
++            WHERE t.is_deleted = false
++            ORDER BY t.created_at DESC
++            """);
++
++        var sb = new StringBuilder();
++        sb.AppendLine("Slug,Name,Status,AdminEmail,Package,MonthlyUSD,Users,MaxUsers,Projects,MaxProjects,CreatedAtUtc");
++        foreach (var r in rows)
++        {
++            sb.AppendLine(string.Join(",",
++                Csv(r.Slug), Csv(r.Name), Csv(r.Status), Csv(r.AdminEmail), Csv(r.PackageName),
++                r.MonthlyUsd.ToString("0.00"), r.CurrentUsers, r.MaxUsers, r.CurrentProjects, r.MaxProjects,
++                r.CreatedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")));
++        }
++
++        return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"ethelpms-tenants-{DateTime.UtcNow:yyyyMMdd}.csv");
++    }
++
++    private static string Csv(string? val) =>
++        $"\"{(val ?? string.Empty).Replace("\"", "\"\"")}\"";
++
++    private sealed record StatusCountRow(string Status, int Count);
++    private sealed record MrrRow(decimal MrrUsd, decimal MrrEtb);
++    private sealed record IncidentCountRow(int OpenCount, int CriticalCount);
++    private sealed record TenantBillingRow(decimal TotalBilled, decimal TotalPaid, int UnpaidCount);
++    private sealed record ExpiringTrialItem(Guid Id, string Name, string Slug, string AdminEmail, DateTimeOffset? TrialEndsAt, int TrialExtendedCount);
++    private sealed record PlanDistributionItem(string PackageName, int TenantCount, decimal MrrUsd);
++    private sealed record HealthSnapshotItem(string CheckName, string Status, int? DurationMs, DateTimeOffset CheckedAt);
++    private sealed record DailyTrendPoint(DateTime Date, int TotalUsers, int ActiveUsers, int TotalProjects, long StorageBytes);
++    private sealed record TenantExportRow(string Slug, string Name, string Status, string AdminEmail, string PackageName, decimal MonthlyUsd, int MaxUsers, int MaxProjects, DateTimeOffset CreatedAt, int CurrentUsers, int CurrentProjects);
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/SubscriptionsController.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/SubscriptionsController.cs
+index 7a4f1ed..182333a 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/SubscriptionsController.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/SubscriptionsController.cs
+@@ -1,9 +1,13 @@
+ using MediatR;
+ using Microsoft.AspNetCore.Authorization;
+ using Microsoft.AspNetCore.Mvc;
++using Microsoft.EntityFrameworkCore;
++using NGO.PMS.PlatformAdmin.Application;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
+ using NGO.PMS.PlatformAdmin.Application.Subscriptions.Commands.CreateSubscriptionPackage;
+ using NGO.PMS.PlatformAdmin.Application.Subscriptions.Commands.UpdateSubscriptionPackage;
+ using NGO.PMS.PlatformAdmin.Application.Subscriptions.Queries.ListSubscriptionPackages;
++using NGO.PMS.PlatformAdmin.Domain.Entities;
+ 
+ namespace NGO.PMS.PlatformAdmin.API.Controllers;
+ 
+@@ -14,12 +18,23 @@ namespace NGO.PMS.PlatformAdmin.API.Controllers;
+ public class SubscriptionsController : ControllerBase
+ {
+     private readonly ISender _mediator;
+-    public SubscriptionsController(ISender mediator) => _mediator = mediator;
++    private readonly IPlatformDbContext _db;
++    private readonly ITenantCacheInvalidator _cacheInvalidator;
++
++    public SubscriptionsController(
++        ISender mediator,
++        IPlatformDbContext db,
++        ITenantCacheInvalidator cacheInvalidator)
++    {
++        _mediator = mediator;
++        _db = db;
++        _cacheInvalidator = cacheInvalidator;
++    }
+ 
+     [HttpGet]
+-    public async Task<IActionResult> List(CancellationToken ct)
++    public async Task<IActionResult> List([FromQuery] bool includeArchived = false, CancellationToken ct = default)
+     {
+-        var result = await _mediator.Send(new ListSubscriptionPackagesQuery(), ct);
++        var result = await _mediator.Send(new ListSubscriptionPackagesQuery(includeArchived), ct);
+         return Ok(result);
+     }
+ 
+@@ -39,11 +54,126 @@ public class SubscriptionsController : ControllerBase
+             request.MaxUsers,
+             request.MaxProjects,
+             request.IncludedModules,
+-            request.PriceMonthlyUsd);
++            request.PriceMonthlyUsd,
++            request.Code,
++            request.Description,
++            request.BadgeText,
++            request.SortOrder,
++            request.PriceAnnualUsd,
++            request.PriceMonthlyEtb,
++            request.PriceAnnualEtb,
++            request.MaxStorageMb,
++            request.ApiRequestsPerMinute,
++            request.IsPublic);
+ 
+         await _mediator.Send(command, ct);
+         return NoContent();
+     }
++
++    [HttpPost("{id:guid}/archive")]
++    public async Task<IActionResult> Archive(Guid id, CancellationToken ct)
++    {
++        var pkg = await _db.SubscriptionPackages.FirstOrDefaultAsync(p => p.Id == id, ct);
++        if (pkg is null) return NotFound(new { message = "Package not found." });
++
++        pkg.Archive();
++        await _db.SaveChangesAsync(ct);
++        return Ok(new { success = true, isArchived = true });
++    }
++
++    [HttpPost("{id:guid}/unarchive")]
++    public async Task<IActionResult> Unarchive(Guid id, CancellationToken ct)
++    {
++        var pkg = await _db.SubscriptionPackages.FirstOrDefaultAsync(p => p.Id == id, ct);
++        if (pkg is null) return NotFound(new { message = "Package not found." });
++
++        pkg.Unarchive();
++        await _db.SaveChangesAsync(ct);
++        return Ok(new { success = true, isArchived = false });
++    }
++
++    [HttpPost("{id:guid}/clone")]
++    public async Task<IActionResult> Clone(Guid id, [FromBody] ClonePackageRequest? request, CancellationToken ct)
++    {
++        var source = await _db.SubscriptionPackages.FirstOrDefaultAsync(p => p.Id == id, ct);
++        if (source is null) return NotFound(new { message = "Package not found." });
++
++        var newName = string.IsNullOrWhiteSpace(request?.Name)
++            ? $"{source.Name} (Copy)"
++            : request.Name.Trim();
++
++        if (await _db.SubscriptionPackages.AnyAsync(p => p.Name == newName, ct))
++            newName = $"{newName} {DateTime.UtcNow:HHmmss}";
++
++        var cloned = SubscriptionPackage.Create(
++            newName,
++            source.MaxUsers,
++            source.MaxProjects,
++            [.. source.IncludedModules],
++            source.PriceMonthlyUsd,
++            code: $"{source.Code ?? "plan"}-copy-{DateTime.UtcNow:HHmmss}",
++            description: source.Description,
++            badgeText: source.BadgeText,
++            sortOrder: source.SortOrder + 1,
++            priceAnnualUsd: source.PriceAnnualUsd,
++            priceMonthlyEtb: source.PriceMonthlyEtb,
++            priceAnnualEtb: source.PriceAnnualEtb,
++            maxStorageMb: source.MaxStorageMb,
++            apiRequestsPerMinute: source.ApiRequestsPerMinute,
++            isPublic: false);
++
++        _db.SubscriptionPackages.Add(cloned);
++        await _db.SaveChangesAsync(ct);
++        return CreatedAtAction(nameof(List), new { }, new { id = cloned.Id, name = cloned.Name });
++    }
++
++    [HttpPost("{id:guid}/sync-tenants")]
++    public async Task<IActionResult> SyncTenants(Guid id, [FromQuery] bool forceOverrides = false, CancellationToken ct = default)
++    {
++        var pkg = await _db.SubscriptionPackages.FirstOrDefaultAsync(p => p.Id == id, ct);
++        if (pkg is null) return NotFound(new { message = "Package not found." });
++
++        var tenants = await _db.Tenants
++            .Include(t => t.TenantModules)
++            .Where(t => t.SubscriptionPackageId == id && t.Status != "Decommissioned")
++            .ToListAsync(ct);
++
++        var includedSet = new HashSet<string>(pkg.IncludedModules, StringComparer.OrdinalIgnoreCase);
++
++        foreach (var tenant in tenants)
++        {
++            tenant.UpdateQuotas(pkg.MaxUsers, pkg.MaxProjects, pkg.MaxStorageMb, pkg.ApiRequestsPerMinute);
++
++            foreach (var mod in tenant.TenantModules)
++            {
++                if (mod.IsOverride && !forceOverrides) continue;
++                var shouldEnable = includedSet.Contains(mod.ModuleName);
++                mod.IsEnabled = shouldEnable;
++                if (forceOverrides) mod.IsOverride = false;
++            }
++
++            foreach (var modName in includedSet)
++            {
++                if (!tenant.TenantModules.Any(m => m.ModuleName.Equals(modName, StringComparison.OrdinalIgnoreCase)))
++                {
++                    _db.TenantModules.Add(new TenantModule
++                    {
++                        TenantId = tenant.Id,
++                        ModuleName = modName,
++                        IsEnabled = true,
++                        IsOverride = false,
++                        EnabledAt = DateTimeOffset.UtcNow
++                    });
++                }
++            }
++        }
++
++        await _db.SaveChangesAsync(ct);
++        foreach (var tenant in tenants)
++            _cacheInvalidator.Invalidate(tenant.Id);
++
++        return Ok(new { success = true, syncedTenants = tenants.Count });
++    }
+ }
+ 
+ public record UpdateSubscriptionPackageRequest(
+@@ -51,4 +181,16 @@ public record UpdateSubscriptionPackageRequest(
+     int MaxUsers,
+     int MaxProjects,
+     string[] IncludedModules,
+-    decimal PriceMonthlyUsd);
++    decimal PriceMonthlyUsd,
++    string? Code = null,
++    string? Description = null,
++    string? BadgeText = null,
++    int? SortOrder = null,
++    decimal? PriceAnnualUsd = null,
++    decimal? PriceMonthlyEtb = null,
++    decimal? PriceAnnualEtb = null,
++    int? MaxStorageMb = null,
++    int? ApiRequestsPerMinute = null,
++    bool? IsPublic = null);
++
++public record ClonePackageRequest(string? Name);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/TenantAdminsController.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/TenantAdminsController.cs
+new file mode 100644
+index 0000000..6ac98bd
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/TenantAdminsController.cs
+@@ -0,0 +1,193 @@
++using System.Security.Claims;
++using Dapper;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Http;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.Extensions.Configuration;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.API.Controllers;
++
++[ApiController]
++[Route("api/v1/platform/tenants/{tenantId:guid}/admins")]
++[Authorize(Policy = "SuperAdmin")]
++public class TenantAdminsController(
++    IConfiguration configuration,
++    ITenantSessionRevoker sessionRevoker,
++    ISupportImpersonationService impersonationService) : ControllerBase
++{
++    [HttpGet]
++    public async Task<IActionResult> List(Guid tenantId, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var rows = await conn.QueryAsync<TenantAdminDto>(
++            """
++            SELECT u.id AS Id,
++                   u.email AS Email,
++                   u.first_name AS FirstName,
++                   u.last_name AS LastName,
++                   u.is_active AS IsActive,
++                   u.failed_login_attempts AS FailedLoginAttempts,
++                   u.created_at AS CreatedAt,
++                   COALESCE(STRING_AGG(DISTINCT r.name, ', '), 'User') AS Roles
++            FROM identity.users u
++            LEFT JOIN identity.user_roles ur ON ur.user_id = u.id
++            LEFT JOIN identity.roles r ON r.id = ur.role_id AND r.is_deleted = false
++            WHERE u.organization_id = @TenantId
++              AND u.is_deleted = false
++            GROUP BY u.id, u.email, u.first_name, u.last_name, u.is_active, u.failed_login_attempts, u.created_at
++            ORDER BY u.created_at ASC
++            """,
++            new { TenantId = tenantId });
++
++        return Ok(rows);
++    }
++
++    [HttpPost]
++    public async Task<IActionResult> Create(Guid tenantId, [FromBody] CreateTenantAdminRequest request, CancellationToken ct)
++    {
++        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.TemporaryPassword))
++            return BadRequest(new { message = "Email and temporary password are required." });
++
++        if (request.TemporaryPassword.Length < 8)
++            return BadRequest(new { message = "Temporary password must be at least 8 characters." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var email = request.Email.Trim().ToLowerInvariant();
++        var exists = await conn.ExecuteScalarAsync<bool>(
++            "SELECT EXISTS(SELECT 1 FROM identity.users WHERE email = @Email AND is_deleted = false)",
++            new { Email = email });
++
++        if (exists)
++            return Conflict(new { message = $"A user with email '{email}' already exists." });
++
++        var userId = Guid.NewGuid();
++        var hash = BCrypt.Net.BCrypt.HashPassword(request.TemporaryPassword, workFactor: 11);
++
++        await conn.ExecuteAsync(
++            """
++            INSERT INTO identity.users
++                (id, organization_id, email, first_name, last_name, password_hash, is_active, failed_login_attempts, created_at, updated_at, is_deleted)
++            VALUES
++                (@Id, @TenantId, @Email, @FirstName, @LastName, @Hash, true, 0, NOW(), NOW(), false)
++            """,
++            new
++            {
++                Id = userId,
++                TenantId = tenantId,
++                Email = email,
++                FirstName = request.FirstName?.Trim() ?? "Tenant",
++                LastName = request.LastName?.Trim() ?? "Admin",
++                Hash = hash
++            });
++
++        var adminRoleId = await conn.ExecuteScalarAsync<Guid?>(
++            "SELECT id FROM identity.roles WHERE organization_id = @TenantId AND name = 'Organization Admin' AND is_deleted = false LIMIT 1",
++            new { TenantId = tenantId });
++
++        if (adminRoleId.HasValue)
++        {
++            await conn.ExecuteAsync(
++                "INSERT INTO identity.user_roles (user_id, role_id) VALUES (@UserId, @RoleId) ON CONFLICT DO NOTHING",
++                new { UserId = userId, RoleId = adminRoleId.Value });
++        }
++
++        return Created(string.Empty, new { id = userId, email });
++    }
++
++    [HttpPost("{userId:guid}/unlock")]
++    public async Task<IActionResult> Unlock(Guid tenantId, Guid userId, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var rows = await conn.ExecuteAsync(
++            """
++            UPDATE identity.users
++            SET failed_login_attempts = 0,
++                is_active = true,
++                updated_at = NOW()
++            WHERE id = @UserId AND organization_id = @TenantId AND is_deleted = false
++            """,
++            new { UserId = userId, TenantId = tenantId });
++
++        if (rows == 0) return NotFound(new { message = "Tenant user not found." });
++        return Ok(new { success = true, message = "User account unlocked and activated." });
++    }
++
++    [HttpPost("{userId:guid}/reset-password")]
++    public async Task<IActionResult> ResetPassword(
++        Guid tenantId, Guid userId, [FromBody] ForcePasswordResetRequest request, CancellationToken ct)
++    {
++        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 8)
++            return BadRequest(new { message = "New password must be at least 8 characters." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var hash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword, workFactor: 11);
++        var rows = await conn.ExecuteAsync(
++            """
++            UPDATE identity.users
++            SET password_hash = @Hash,
++                failed_login_attempts = 0,
++                updated_at = NOW()
++            WHERE id = @UserId AND organization_id = @TenantId AND is_deleted = false
++            """,
++            new { Hash = hash, UserId = userId, TenantId = tenantId });
++
++        if (rows == 0) return NotFound(new { message = "Tenant user not found." });
++        var revoked = await sessionRevoker.RevokeAllForUserAsync(userId, ct);
++        return Ok(new { success = true, revokedSessions = revoked });
++    }
++
++    [HttpPost("{userId:guid}/revoke-sessions")]
++    public async Task<IActionResult> RevokeSessions(Guid tenantId, Guid userId, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var exists = await conn.ExecuteScalarAsync<bool>(
++            "SELECT EXISTS(SELECT 1 FROM identity.users WHERE id = @UserId AND organization_id = @TenantId AND is_deleted = false)",
++            new { UserId = userId, TenantId = tenantId });
++
++        if (!exists) return NotFound(new { message = "Tenant user not found." });
++
++        var revoked = await sessionRevoker.RevokeAllForUserAsync(userId, ct);
++        return Ok(new { success = true, revokedSessions = revoked });
++    }
++
++    [HttpPost("{userId:guid}/impersonate")]
++    public async Task<IActionResult> Impersonate(
++        Guid tenantId, Guid userId, [FromBody] ImpersonateUserRequest request, CancellationToken ct)
++    {
++        var actorIdClaim = User.FindFirstValue("sub");
++        var actorId = Guid.TryParse(actorIdClaim, out var parsed) ? parsed : Guid.Empty;
++        var actorEmail = User.FindFirstValue("email") ?? "superadmin@ethelpms.org";
++        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
++
++        var result = await impersonationService.IssueImpersonationTokenAsync(
++            tenantId, userId, actorId, actorEmail, request.Reason, ip, ct);
++
++        return Ok(result);
++    }
++}
++
++public record TenantAdminDto(
++    Guid Id,
++    string Email,
++    string FirstName,
++    string LastName,
++    bool IsActive,
++    int FailedLoginAttempts,
++    DateTimeOffset CreatedAt,
++    string Roles);
++
++public record CreateTenantAdminRequest(string Email, string FirstName, string LastName, string TemporaryPassword);
++public record ForcePasswordResetRequest(string NewPassword);
++public record ImpersonateUserRequest(string Reason);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/TenantsController.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/TenantsController.cs
+index 001be09..7db4a3b 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/TenantsController.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/Controllers/TenantsController.cs
+@@ -1,6 +1,10 @@
+ using MediatR;
+ using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Http;
+ using Microsoft.AspNetCore.Mvc;
++using Microsoft.EntityFrameworkCore;
++using NGO.PMS.PlatformAdmin.Application;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
+ using NGO.PMS.PlatformAdmin.Application.Tenants.Commands.ActivateTenant;
+ using NGO.PMS.PlatformAdmin.Application.Tenants.Commands.CreateTenant;
+ using NGO.PMS.PlatformAdmin.Application.Tenants.Commands.ProvisionTenant;
+@@ -13,6 +17,7 @@ using NGO.PMS.PlatformAdmin.Application.Tenants.Queries.GetProvisioningStatus;
+ using NGO.PMS.PlatformAdmin.Application.Tenants.Queries.GetTenant;
+ using NGO.PMS.PlatformAdmin.Application.Tenants.Queries.GetTenantUsage;
+ using NGO.PMS.PlatformAdmin.Application.Tenants.Queries.ListTenants;
++using NGO.PMS.PlatformAdmin.Domain.Constants;
+ 
+ namespace NGO.PMS.PlatformAdmin.API.Controllers;
+ 
+@@ -22,7 +27,21 @@ namespace NGO.PMS.PlatformAdmin.API.Controllers;
+ public class TenantsController : ControllerBase
+ {
+     private readonly ISender _mediator;
+-    public TenantsController(ISender mediator) => _mediator = mediator;
++    private readonly IPlatformDbContext _db;
++    private readonly ITenantCacheInvalidator _cacheInvalidator;
++    private readonly ITenantSessionRevoker _sessionRevoker;
++
++    public TenantsController(
++        ISender mediator,
++        IPlatformDbContext db,
++        ITenantCacheInvalidator cacheInvalidator,
++        ITenantSessionRevoker sessionRevoker)
++    {
++        _mediator = mediator;
++        _db = db;
++        _cacheInvalidator = cacheInvalidator;
++        _sessionRevoker = sessionRevoker;
++    }
+ 
+     [HttpGet]
+     public async Task<IActionResult> List(
+@@ -54,6 +73,7 @@ public class TenantsController : ControllerBase
+         if (id != command.TenantId)
+             return BadRequest(new { message = "Route ID does not match body TenantId." });
+         await _mediator.Send(command, ct);
++        _cacheInvalidator.Invalidate(id);
+         return NoContent();
+     }
+ 
+@@ -68,9 +88,39 @@ public class TenantsController : ControllerBase
+     public async Task<IActionResult> Activate(Guid id, CancellationToken ct)
+     {
+         await _mediator.Send(new ActivateTenantCommand(id), ct);
++        _cacheInvalidator.Invalidate(id);
+         return NoContent();
+     }
+ 
++    [HttpPost("{id:guid}/approve")]
++    public async Task<IActionResult> Approve(Guid id, CancellationToken ct)
++    {
++        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
++        if (tenant is null) return NotFound(new { message = "Tenant not found." });
++
++        tenant.Approve();
++        await _db.SaveChangesAsync(ct);
++        _cacheInvalidator.Invalidate(id);
++        return Ok(new { success = true, status = tenant.Status });
++    }
++
++    [HttpPost("{id:guid}/pause")]
++    public async Task<IActionResult> Pause(Guid id, [FromBody] PauseTenantRequest request, CancellationToken ct)
++    {
++        if (string.IsNullOrWhiteSpace(request.Reason))
++            return BadRequest(new { message = "A reason is required to pause a tenant." });
++
++        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
++        if (tenant is null) return NotFound(new { message = "Tenant not found." });
++        if (tenant.Status is TenantStatus.Suspended or TenantStatus.Decommissioned)
++            return BadRequest(new { message = $"Cannot pause tenant in '{tenant.Status}' status." });
++
++        tenant.Pause(request.Reason);
++        await _db.SaveChangesAsync(ct);
++        _cacheInvalidator.Invalidate(id);
++        return Ok(new { success = true, status = tenant.Status });
++    }
++
+     [HttpPost("{id:guid}/suspend")]
+     public async Task<IActionResult> Suspend(Guid id, [FromBody] SuspendTenantCommand command, CancellationToken ct)
+     {
+@@ -87,6 +137,45 @@ public class TenantsController : ControllerBase
+         return NoContent();
+     }
+ 
++    [HttpPost("{id:guid}/terminate")]
++    public async Task<IActionResult> Terminate(Guid id, [FromBody] TerminateTenantRequest request, CancellationToken ct)
++    {
++        if (string.IsNullOrWhiteSpace(request.Reason))
++            return BadRequest(new { message = "Termination reason is required." });
++
++        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
++        if (tenant is null) return NotFound(new { message = "Tenant not found." });
++
++        if (!string.Equals(request.ConfirmSlug?.Trim(), tenant.Slug, StringComparison.OrdinalIgnoreCase))
++            return BadRequest(new { message = $"Confirmation slug does not match '{tenant.Slug}'." });
++
++        tenant.Decommission(request.Reason);
++        await _db.SaveChangesAsync(ct);
++        _cacheInvalidator.Invalidate(id);
++        var revoked = await _sessionRevoker.RevokeAllForTenantAsync(id, ct);
++
++        return Ok(new { success = true, status = tenant.Status, revokedSessions = revoked });
++    }
++
++    [HttpPut("{id:guid}/quotas")]
++    public async Task<IActionResult> UpdateQuotas(Guid id, [FromBody] UpdateTenantQuotasRequest request, CancellationToken ct)
++    {
++        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
++        if (tenant is null) return NotFound(new { message = "Tenant not found." });
++
++        tenant.UpdateQuotas(request.MaxUsers, request.MaxProjects, request.MaxStorageMb, request.ApiRequestsPerMinute);
++        await _db.SaveChangesAsync(ct);
++        _cacheInvalidator.Invalidate(id);
++        return Ok(new
++        {
++            success = true,
++            maxUsers = tenant.MaxUsers,
++            maxProjects = tenant.MaxProjects,
++            maxStorageMb = tenant.MaxStorageMb,
++            apiRequestsPerMinute = tenant.ApiRequestsPerMinute
++        });
++    }
++
+     [HttpPut("{id:guid}/branding")]
+     public async Task<IActionResult> UpdateBranding(Guid id, [FromBody] UpdateTenantBrandingCommand command, CancellationToken ct)
+     {
+@@ -102,6 +191,7 @@ public class TenantsController : ControllerBase
+         if (id != command.TenantId)
+             return BadRequest(new { message = "Route ID does not match body TenantId." });
+         await _mediator.Send(command, ct);
++        _cacheInvalidator.Invalidate(id);
+         return NoContent();
+     }
+ 
+@@ -119,3 +209,7 @@ public class TenantsController : ControllerBase
+         return Ok(result);
+     }
+ }
++
++public record PauseTenantRequest(string Reason);
++public record TerminateTenantRequest(string ConfirmSlug, string Reason);
++public record UpdateTenantQuotasRequest(int MaxUsers, int MaxProjects, int MaxStorageMb, int ApiRequestsPerMinute);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/PlatformAdminModuleExtensions.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/PlatformAdminModuleExtensions.cs
+index eabdd88..9119d00 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/PlatformAdminModuleExtensions.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.API/PlatformAdminModuleExtensions.cs
+@@ -45,6 +45,9 @@ public static class PlatformAdminModuleExtensions
+         services.AddScoped<ITenantUsageReader, TenantUsageReader>();
+         services.AddScoped<IActivationKeyService, ActivationKeyService>();
+         services.AddSingleton<ITenantCacheInvalidator, TenantCacheInvalidator>();
++        services.AddSingleton<IPlatformMaintenanceState, PlatformMaintenanceState>();
++        services.AddScoped<ITenantSessionRevoker, TenantSessionRevoker>();
++        services.AddScoped<ISupportImpersonationService, SupportImpersonationService>();
+         services.AddHttpClient<IBrevoEmailClient, BrevoEmailClient>(client =>
+         {
+             client.Timeout = TimeSpan.FromSeconds(10);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformMaintenanceState.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformMaintenanceState.cs
+new file mode 100644
+index 0000000..5dde19b
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformMaintenanceState.cs
+@@ -0,0 +1,12 @@
++namespace NGO.PMS.PlatformAdmin.Application.Abstractions;
++
++/// <summary>
++/// Cached platform-wide operational guardrails (maintenance mode & global module kill-switch).
++/// </summary>
++public interface IPlatformMaintenanceState
++{
++    Task<bool> IsMaintenanceModeEnabledAsync(CancellationToken ct = default);
++    Task<bool> IsModuleGloballyDisabledAsync(string moduleName, CancellationToken ct = default);
++    Task<string?> GetModuleMaintenanceMessageAsync(string moduleName, CancellationToken ct = default);
++    void Invalidate();
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/ISupportImpersonationService.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/ISupportImpersonationService.cs
+new file mode 100644
+index 0000000..3fcb3ed
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/ISupportImpersonationService.cs
+@@ -0,0 +1,21 @@
++namespace NGO.PMS.PlatformAdmin.Application.Abstractions;
++
++public record ImpersonationTokenResult(
++    string AccessToken,
++    DateTimeOffset ExpiresAt,
++    Guid TargetUserId,
++    string TargetEmail,
++    Guid TenantId,
++    string TenantSlug);
++
++public interface ISupportImpersonationService
++{
++    Task<ImpersonationTokenResult> IssueImpersonationTokenAsync(
++        Guid tenantId,
++        Guid targetUserId,
++        Guid superAdminId,
++        string superAdminEmail,
++        string reason,
++        string? ipAddress,
++        CancellationToken ct = default);
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/ITenantSessionRevoker.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/ITenantSessionRevoker.cs
+new file mode 100644
+index 0000000..5045a17
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/ITenantSessionRevoker.cs
+@@ -0,0 +1,10 @@
++namespace NGO.PMS.PlatformAdmin.Application.Abstractions;
++
++/// <summary>
++/// Revokes active refresh tokens in identity.refresh_tokens for a tenant or user.
++/// </summary>
++public interface ITenantSessionRevoker
++{
++    Task<int> RevokeAllForTenantAsync(Guid tenantId, CancellationToken ct = default);
++    Task<int> RevokeAllForUserAsync(Guid userId, CancellationToken ct = default);
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/CreateSubscriptionPackage/CreateSubscriptionPackageCommand.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/CreateSubscriptionPackage/CreateSubscriptionPackageCommand.cs
+index 0fa3ecc..529cd4d 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/CreateSubscriptionPackage/CreateSubscriptionPackageCommand.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/CreateSubscriptionPackage/CreateSubscriptionPackageCommand.cs
+@@ -7,4 +7,14 @@ public record CreateSubscriptionPackageCommand(
+     int MaxUsers,
+     int MaxProjects,
+     string[] IncludedModules,
+-    decimal PriceMonthlyUsd) : IRequest<Guid>;
++    decimal PriceMonthlyUsd,
++    string? Code = null,
++    string? Description = null,
++    string? BadgeText = null,
++    int SortOrder = 0,
++    decimal PriceAnnualUsd = 0,
++    decimal PriceMonthlyEtb = 0,
++    decimal PriceAnnualEtb = 0,
++    int MaxStorageMb = 2048,
++    int ApiRequestsPerMinute = 300,
++    bool IsPublic = true) : IRequest<Guid>;
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/CreateSubscriptionPackage/CreateSubscriptionPackageCommandHandler.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/CreateSubscriptionPackage/CreateSubscriptionPackageCommandHandler.cs
+index bbcb351..f1c4d05 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/CreateSubscriptionPackage/CreateSubscriptionPackageCommandHandler.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/CreateSubscriptionPackage/CreateSubscriptionPackageCommandHandler.cs
+@@ -25,7 +25,17 @@ public class CreateSubscriptionPackageCommandHandler : IRequestHandler<CreateSub
+             request.MaxUsers,
+             request.MaxProjects,
+             request.IncludedModules,
+-            request.PriceMonthlyUsd);
++            request.PriceMonthlyUsd,
++            request.Code,
++            request.Description,
++            request.BadgeText,
++            request.SortOrder,
++            request.PriceAnnualUsd,
++            request.PriceMonthlyEtb,
++            request.PriceAnnualEtb,
++            request.MaxStorageMb,
++            request.ApiRequestsPerMinute,
++            request.IsPublic);
+ 
+         _db.SubscriptionPackages.Add(package);
+         await _db.SaveChangesAsync(cancellationToken);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/UpdateSubscriptionPackage/UpdateSubscriptionPackageCommand.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/UpdateSubscriptionPackage/UpdateSubscriptionPackageCommand.cs
+index 089656b..c3ddb51 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/UpdateSubscriptionPackage/UpdateSubscriptionPackageCommand.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/UpdateSubscriptionPackage/UpdateSubscriptionPackageCommand.cs
+@@ -8,4 +8,14 @@ public record UpdateSubscriptionPackageCommand(
+     int MaxUsers,
+     int MaxProjects,
+     string[] IncludedModules,
+-    decimal PriceMonthlyUsd) : IRequest;
++    decimal PriceMonthlyUsd,
++    string? Code = null,
++    string? Description = null,
++    string? BadgeText = null,
++    int? SortOrder = null,
++    decimal? PriceAnnualUsd = null,
++    decimal? PriceMonthlyEtb = null,
++    decimal? PriceAnnualEtb = null,
++    int? MaxStorageMb = null,
++    int? ApiRequestsPerMinute = null,
++    bool? IsPublic = null) : IRequest;
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/UpdateSubscriptionPackage/UpdateSubscriptionPackageCommandHandler.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/UpdateSubscriptionPackage/UpdateSubscriptionPackageCommandHandler.cs
+index 296418c..004f83e 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/UpdateSubscriptionPackage/UpdateSubscriptionPackageCommandHandler.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Commands/UpdateSubscriptionPackage/UpdateSubscriptionPackageCommandHandler.cs
+@@ -28,7 +28,17 @@ public class UpdateSubscriptionPackageCommandHandler : IRequestHandler<UpdateSub
+             request.MaxUsers,
+             request.MaxProjects,
+             request.IncludedModules,
+-            request.PriceMonthlyUsd);
++            request.PriceMonthlyUsd,
++            request.Code,
++            request.Description,
++            request.BadgeText,
++            request.SortOrder,
++            request.PriceAnnualUsd,
++            request.PriceMonthlyEtb,
++            request.PriceAnnualEtb,
++            request.MaxStorageMb,
++            request.ApiRequestsPerMinute,
++            request.IsPublic);
+ 
+         await _db.SaveChangesAsync(cancellationToken);
+     }
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/DTOs/SubscriptionPackageDto.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/DTOs/SubscriptionPackageDto.cs
+index 9b947ec..7af17f7 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/DTOs/SubscriptionPackageDto.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/DTOs/SubscriptionPackageDto.cs
+@@ -1,3 +1,21 @@
+ namespace NGO.PMS.PlatformAdmin.Application.Subscriptions.DTOs;
+ 
+-public record SubscriptionPackageDto(Guid Id, string Name, int MaxUsers, int MaxProjects, decimal PriceMonthlyUsd, string[] IncludedModules);
++public record SubscriptionPackageDto(
++    Guid Id,
++    string Name,
++    int MaxUsers,
++    int MaxProjects,
++    decimal PriceMonthlyUsd,
++    string[] IncludedModules,
++    string? Code = null,
++    string? Description = null,
++    string? BadgeText = null,
++    int SortOrder = 0,
++    decimal PriceAnnualUsd = 0,
++    decimal PriceMonthlyEtb = 0,
++    decimal PriceAnnualEtb = 0,
++    int MaxStorageMb = 2048,
++    int ApiRequestsPerMinute = 300,
++    bool IsPublic = true,
++    bool IsActive = true,
++    bool IsArchived = false);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Queries/ListSubscriptionPackages/ListSubscriptionPackagesQuery.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Queries/ListSubscriptionPackages/ListSubscriptionPackagesQuery.cs
+index fc7773a..0ec7114 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Queries/ListSubscriptionPackages/ListSubscriptionPackagesQuery.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Queries/ListSubscriptionPackages/ListSubscriptionPackagesQuery.cs
+@@ -3,4 +3,4 @@ using NGO.PMS.PlatformAdmin.Application.Subscriptions.DTOs;
+ 
+ namespace NGO.PMS.PlatformAdmin.Application.Subscriptions.Queries.ListSubscriptionPackages;
+ 
+-public record ListSubscriptionPackagesQuery : IRequest<List<SubscriptionPackageDto>>;
++public record ListSubscriptionPackagesQuery(bool IncludeArchived = false) : IRequest<List<SubscriptionPackageDto>>;
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Queries/ListSubscriptionPackages/ListSubscriptionPackagesQueryHandler.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Queries/ListSubscriptionPackages/ListSubscriptionPackagesQueryHandler.cs
+index 0690e1e..173ab86 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Queries/ListSubscriptionPackages/ListSubscriptionPackagesQueryHandler.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Subscriptions/Queries/ListSubscriptionPackages/ListSubscriptionPackagesQueryHandler.cs
+@@ -18,9 +18,13 @@ public class ListSubscriptionPackagesQueryHandler : IRequestHandler<ListSubscrip
+ 
+     public async Task<List<SubscriptionPackageDto>> Handle(ListSubscriptionPackagesQuery request, CancellationToken cancellationToken)
+     {
+-        var packages = await _db.SubscriptionPackages
+-            .Where(p => p.IsActive)
+-            .OrderBy(p => p.PriceMonthlyUsd)
++        var query = _db.SubscriptionPackages.AsQueryable();
++        if (!request.IncludeArchived)
++            query = query.Where(p => p.IsActive && !p.IsArchived);
++
++        var packages = await query
++            .OrderBy(p => p.SortOrder)
++            .ThenBy(p => p.PriceMonthlyUsd)
+             .ToListAsync(cancellationToken);
+ 
+         return _mapper.Map<List<SubscriptionPackageDto>>(packages);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ReactivateTenant/ReactivateTenantCommandHandler.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ReactivateTenant/ReactivateTenantCommandHandler.cs
+index 9c0179e..7226403 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ReactivateTenant/ReactivateTenantCommandHandler.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ReactivateTenant/ReactivateTenantCommandHandler.cs
+@@ -1,5 +1,6 @@
+ using MediatR;
+ using Microsoft.EntityFrameworkCore;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
+ using NGO.PMS.PlatformAdmin.Domain.Constants;
+ using NGO.PMS.SharedKernel.Exceptions;
+ 
+@@ -8,8 +9,15 @@ namespace NGO.PMS.PlatformAdmin.Application.Tenants.Commands.ReactivateTenant;
+ public class ReactivateTenantCommandHandler : IRequestHandler<ReactivateTenantCommand>
+ {
+     private readonly IPlatformDbContext _db;
++    private readonly ITenantCacheInvalidator _cacheInvalidator;
+ 
+-    public ReactivateTenantCommandHandler(IPlatformDbContext db) => _db = db;
++    public ReactivateTenantCommandHandler(
++        IPlatformDbContext db,
++        ITenantCacheInvalidator cacheInvalidator)
++    {
++        _db = db;
++        _cacheInvalidator = cacheInvalidator;
++    }
+ 
+     public async Task Handle(ReactivateTenantCommand request, CancellationToken cancellationToken)
+     {
+@@ -17,10 +25,11 @@ public class ReactivateTenantCommandHandler : IRequestHandler<ReactivateTenantCo
+             .FirstOrDefaultAsync(t => t.Id == request.TenantId, cancellationToken)
+             ?? throw new NotFoundException("Tenant", request.TenantId);
+ 
+-        if (tenant.Status != TenantStatus.Suspended)
+-            throw new BusinessRuleException("Only suspended tenants can be reactivated.");
++        if (tenant.Status is not (TenantStatus.Suspended or TenantStatus.Paused or TenantStatus.TrialExpired))
++            throw new BusinessRuleException("Only suspended, paused, or expired-trial tenants can be reactivated.");
+ 
+         tenant.Reactivate();
+         await _db.SaveChangesAsync(cancellationToken);
++        _cacheInvalidator.Invalidate(tenant.Id);
+     }
+ }
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/SuspendTenant/SuspendTenantCommandHandler.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/SuspendTenant/SuspendTenantCommandHandler.cs
+index 253d624..4d6bab1 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/SuspendTenant/SuspendTenantCommandHandler.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/SuspendTenant/SuspendTenantCommandHandler.cs
+@@ -1,5 +1,6 @@
+ using MediatR;
+ using Microsoft.EntityFrameworkCore;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
+ using NGO.PMS.PlatformAdmin.Domain.Constants;
+ using NGO.PMS.SharedKernel.Exceptions;
+ 
+@@ -8,8 +9,18 @@ namespace NGO.PMS.PlatformAdmin.Application.Tenants.Commands.SuspendTenant;
+ public class SuspendTenantCommandHandler : IRequestHandler<SuspendTenantCommand>
+ {
+     private readonly IPlatformDbContext _db;
++    private readonly ITenantCacheInvalidator _cacheInvalidator;
++    private readonly ITenantSessionRevoker _sessionRevoker;
+ 
+-    public SuspendTenantCommandHandler(IPlatformDbContext db) => _db = db;
++    public SuspendTenantCommandHandler(
++        IPlatformDbContext db,
++        ITenantCacheInvalidator cacheInvalidator,
++        ITenantSessionRevoker sessionRevoker)
++    {
++        _db = db;
++        _cacheInvalidator = cacheInvalidator;
++        _sessionRevoker = sessionRevoker;
++    }
+ 
+     public async Task Handle(SuspendTenantCommand request, CancellationToken cancellationToken)
+     {
+@@ -17,10 +28,13 @@ public class SuspendTenantCommandHandler : IRequestHandler<SuspendTenantCommand>
+             .FirstOrDefaultAsync(t => t.Id == request.TenantId, cancellationToken)
+             ?? throw new NotFoundException("Tenant", request.TenantId);
+ 
+-        if (tenant.Status != TenantStatus.Active)
+-            throw new BusinessRuleException("Only active tenants can be suspended.");
++        if (tenant.Status is TenantStatus.Suspended or TenantStatus.Decommissioned)
++            throw new BusinessRuleException($"Tenant is already '{tenant.Status}' and cannot be suspended.");
+ 
+         tenant.Suspend(request.Reason);
+         await _db.SaveChangesAsync(cancellationToken);
++
++        _cacheInvalidator.Invalidate(tenant.Id);
++        await _sessionRevoker.RevokeAllForTenantAsync(tenant.Id, cancellationToken);
+     }
+ }
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ToggleModule/ToggleModuleCommandHandler.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ToggleModule/ToggleModuleCommandHandler.cs
+index 97f9768..60e27c1 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ToggleModule/ToggleModuleCommandHandler.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ToggleModule/ToggleModuleCommandHandler.cs
+@@ -1,5 +1,6 @@
+ using MediatR;
+ using Microsoft.EntityFrameworkCore;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
+ using NGO.PMS.PlatformAdmin.Domain.Constants;
+ using NGO.PMS.PlatformAdmin.Domain.Entities;
+ using NGO.PMS.PlatformAdmin.Domain.Events;
+@@ -10,14 +11,24 @@ namespace NGO.PMS.PlatformAdmin.Application.Tenants.Commands.ToggleModule;
+ public class ToggleModuleCommandHandler : IRequestHandler<ToggleModuleCommand>
+ {
+     private readonly IPlatformDbContext _db;
++    private readonly ITenantCacheInvalidator _cacheInvalidator;
+ 
+-    public ToggleModuleCommandHandler(IPlatformDbContext db) => _db = db;
++    public ToggleModuleCommandHandler(
++        IPlatformDbContext db,
++        ITenantCacheInvalidator cacheInvalidator)
++    {
++        _db = db;
++        _cacheInvalidator = cacheInvalidator;
++    }
+ 
+     public async Task Handle(ToggleModuleCommand request, CancellationToken cancellationToken)
+     {
+         if (!PlatformModules.IsValid(request.ModuleName))
+             throw new BusinessRuleException($"'{request.ModuleName}' is not a valid platform module.");
+ 
++        if (!request.Enabled && PlatformModules.CoreLocked.Contains(request.ModuleName, StringComparer.OrdinalIgnoreCase))
++            throw new BusinessRuleException($"Core module '{request.ModuleName}' cannot be disabled.");
++
+         var tenant = await _db.Tenants
+             .FirstOrDefaultAsync(t => t.Id == request.TenantId, cancellationToken)
+             ?? throw new NotFoundException("Tenant", request.TenantId);
+@@ -32,6 +43,7 @@ public class ToggleModuleCommandHandler : IRequestHandler<ToggleModuleCommand>
+                 TenantId = request.TenantId,
+                 ModuleName = request.ModuleName,
+                 IsEnabled = request.Enabled,
++                IsOverride = true,
+                 EnabledAt = request.Enabled ? DateTimeOffset.UtcNow : null,
+                 DisabledAt = request.Enabled ? null : DateTimeOffset.UtcNow
+             };
+@@ -40,6 +52,7 @@ public class ToggleModuleCommandHandler : IRequestHandler<ToggleModuleCommand>
+         else
+         {
+             module.IsEnabled = request.Enabled;
++            module.IsOverride = true;
+             if (request.Enabled)
+             {
+                 module.EnabledAt = DateTimeOffset.UtcNow;
+@@ -53,5 +66,6 @@ public class ToggleModuleCommandHandler : IRequestHandler<ToggleModuleCommand>
+ 
+         tenant.AddDomainEvent(new TenantModuleToggledEvent(request.TenantId, request.ModuleName, request.Enabled));
+         await _db.SaveChangesAsync(cancellationToken);
++        _cacheInvalidator.Invalidate(request.TenantId);
+     }
+ }
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/DTOs/TenantDetailDto.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/DTOs/TenantDetailDto.cs
+index b83d5fc..c198de2 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/DTOs/TenantDetailDto.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/DTOs/TenantDetailDto.cs
+@@ -18,4 +18,14 @@ public record TenantDetailDto(
+     DateTimeOffset CreatedAt,
+     DateTimeOffset? ActivatedAt,
+     DateTimeOffset? SuspendedAt,
+-    string? SuspensionReason);
++    string? SuspensionReason,
++    int MaxStorageMb = 2048,
++    int ApiRequestsPerMinute = 300,
++    DateTimeOffset? PausedAt = null,
++    string? PauseReason = null,
++    DateTimeOffset? DecommissionedAt = null,
++    string? DecommissionReason = null,
++    DateTimeOffset? TrialStartedAt = null,
++    DateTimeOffset? TrialEndsAt = null,
++    int TrialExtendedCount = 0,
++    string TrialLockMode = "ReadOnly");
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/DTOs/TenantListItemDto.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/DTOs/TenantListItemDto.cs
+index c0638d9..aec1211 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/DTOs/TenantListItemDto.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/DTOs/TenantListItemDto.cs
+@@ -8,4 +8,6 @@ public record TenantListItemDto(
+     string SubscriptionName,
+     int MaxUsers,
+     int MaxProjects,
+-    DateTimeOffset CreatedAt);
++    DateTimeOffset CreatedAt,
++    string AdminEmail = "",
++    DateTimeOffset? TrialEndsAt = null);
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/TenantStatus.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/TenantStatus.cs
+index 9ea090f..a31e5fb 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/TenantStatus.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Constants/TenantStatus.cs
+@@ -4,10 +4,12 @@ public static class TenantStatus
+ {
+     public const string Pending = "Pending";
+     public const string PendingActivation = "PendingActivation";
++    public const string PendingApproval = "PendingApproval";
+     public const string Provisioning = "Provisioning";
+     public const string Trial = "Trial";
+     public const string TrialExpired = "TrialExpired";
+     public const string Active = "Active";
++    public const string Paused = "Paused";
+     public const string Suspended = "Suspended";
+     public const string Decommissioned = "Decommissioned";
+ }
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/PlatformTenant.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/PlatformTenant.cs
+index cd6160b..4de3f99 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/PlatformTenant.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/PlatformTenant.cs
+@@ -18,6 +18,12 @@ public class PlatformTenant : AuditableEntity
+     public string? SuspensionReason { get; private set; }
+     public int MaxUsers { get; private set; } = 10;
+     public int MaxProjects { get; private set; } = 5;
++    public int MaxStorageMb { get; private set; } = 2048;
++    public int ApiRequestsPerMinute { get; private set; } = 300;
++    public DateTimeOffset? PausedAt { get; private set; }
++    public string? PauseReason { get; private set; }
++    public DateTimeOffset? DecommissionedAt { get; private set; }
++    public string? DecommissionReason { get; private set; }
+     public string Timezone { get; private set; } = "Africa/Addis_Ababa";
+     public string? ConnectionString { get; private set; }
+ 
+@@ -185,11 +191,52 @@ public class PlatformTenant : AuditableEntity
+         AddDomainEvent(new TenantSuspendedEvent(Id, Name, reason));
+     }
+ 
++    public void Approve()
++    {
++        Status = TenantStatus.Active;
++        ActivatedAt ??= DateTimeOffset.UtcNow;
++        SuspendedAt = null;
++        SuspensionReason = null;
++        PausedAt = null;
++        PauseReason = null;
++        AddDomainEvent(new TenantActivatedEvent(Id, Name));
++    }
++
++    public void Pause(string reason)
++    {
++        if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Reason is required.", nameof(reason));
++        Status = TenantStatus.Paused;
++        PausedAt = DateTimeOffset.UtcNow;
++        PauseReason = reason.Trim();
++    }
++
++    public void Decommission(string reason)
++    {
++        if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Reason is required.", nameof(reason));
++        Status = TenantStatus.Decommissioned;
++        DecommissionedAt = DateTimeOffset.UtcNow;
++        DecommissionReason = reason.Trim();
++    }
++
++    public void UpdateQuotas(int maxUsers, int maxProjects, int maxStorageMb, int apiRequestsPerMinute)
++    {
++        if (maxUsers <= 0) throw new ArgumentOutOfRangeException(nameof(maxUsers));
++        if (maxProjects <= 0) throw new ArgumentOutOfRangeException(nameof(maxProjects));
++        if (maxStorageMb <= 0) throw new ArgumentOutOfRangeException(nameof(maxStorageMb));
++        if (apiRequestsPerMinute <= 0) throw new ArgumentOutOfRangeException(nameof(apiRequestsPerMinute));
++        MaxUsers = maxUsers;
++        MaxProjects = maxProjects;
++        MaxStorageMb = maxStorageMb;
++        ApiRequestsPerMinute = apiRequestsPerMinute;
++    }
++
+     public void Reactivate()
+     {
+         Status = TenantStatus.Active;
+         SuspendedAt = null;
+         SuspensionReason = null;
++        PausedAt = null;
++        PauseReason = null;
+     }
+ 
+     public void Update(string? name, int? maxUsers, int? maxProjects, string? timezone)
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/SubscriptionPackage.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/SubscriptionPackage.cs
+index 682fc0c..04c8e35 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/SubscriptionPackage.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/SubscriptionPackage.cs
+@@ -5,30 +5,102 @@ namespace NGO.PMS.PlatformAdmin.Domain.Entities;
+ public class SubscriptionPackage : AuditableEntity
+ {
+     public string Name { get; private set; } = string.Empty;
++    public string? Code { get; private set; }
++    public string? Description { get; private set; }
++    public string? BadgeText { get; private set; }
++    public int SortOrder { get; private set; }
+     public int MaxUsers { get; private set; }
+     public int MaxProjects { get; private set; }
++    public int MaxStorageMb { get; private set; } = 2048;
++    public int ApiRequestsPerMinute { get; private set; } = 300;
+     public string[] IncludedModules { get; private set; } = [];
+     public decimal PriceMonthlyUsd { get; private set; }
++    public decimal PriceAnnualUsd { get; private set; }
++    public decimal PriceMonthlyEtb { get; private set; }
++    public decimal PriceAnnualEtb { get; private set; }
++    public bool IsPublic { get; private set; } = true;
+     public bool IsActive { get; private set; } = true;
++    public bool IsArchived { get; private set; }
+ 
+-    public static SubscriptionPackage Create(string name, int maxUsers, int maxProjects, string[] modules, decimal price)
++    public static SubscriptionPackage Create(
++        string name,
++        int maxUsers,
++        int maxProjects,
++        string[] modules,
++        decimal price,
++        string? code = null,
++        string? description = null,
++        string? badgeText = null,
++        int sortOrder = 0,
++        decimal priceAnnualUsd = 0,
++        decimal priceMonthlyEtb = 0,
++        decimal priceAnnualEtb = 0,
++        int maxStorageMb = 2048,
++        int apiRequestsPerMinute = 300,
++        bool isPublic = true)
+     {
++        var normalizedCode = string.IsNullOrWhiteSpace(code)
++            ? name.Trim().ToLowerInvariant().Replace(' ', '-')
++            : code.Trim().ToLowerInvariant();
++
+         return new SubscriptionPackage
+         {
+-            Name = name, MaxUsers = maxUsers, MaxProjects = maxProjects,
+-            IncludedModules = modules, PriceMonthlyUsd = price
++            Name = name.Trim(),
++            Code = normalizedCode,
++            Description = description?.Trim(),
++            BadgeText = badgeText?.Trim(),
++            SortOrder = sortOrder,
++            MaxUsers = maxUsers,
++            MaxProjects = maxProjects,
++            MaxStorageMb = maxStorageMb > 0 ? maxStorageMb : 2048,
++            ApiRequestsPerMinute = apiRequestsPerMinute > 0 ? apiRequestsPerMinute : 300,
++            IncludedModules = modules,
++            PriceMonthlyUsd = price,
++            PriceAnnualUsd = priceAnnualUsd,
++            PriceMonthlyEtb = priceMonthlyEtb,
++            PriceAnnualEtb = priceAnnualEtb,
++            IsPublic = isPublic,
++            IsActive = true,
++            IsArchived = false
+         };
+     }
+ 
+-    public void Update(string name, int maxUsers, int maxProjects, string[] modules, decimal price)
++    public void Update(
++        string name,
++        int maxUsers,
++        int maxProjects,
++        string[] modules,
++        decimal price,
++        string? code = null,
++        string? description = null,
++        string? badgeText = null,
++        int? sortOrder = null,
++        decimal? priceAnnualUsd = null,
++        decimal? priceMonthlyEtb = null,
++        decimal? priceAnnualEtb = null,
++        int? maxStorageMb = null,
++        int? apiRequestsPerMinute = null,
++        bool? isPublic = null)
+     {
+-        Name = name;
++        Name = name.Trim();
++        if (!string.IsNullOrWhiteSpace(code)) Code = code.Trim().ToLowerInvariant();
++        if (description is not null) Description = description.Trim();
++        if (badgeText is not null) BadgeText = string.IsNullOrWhiteSpace(badgeText) ? null : badgeText.Trim();
++        if (sortOrder.HasValue) SortOrder = sortOrder.Value;
+         MaxUsers = maxUsers;
+         MaxProjects = maxProjects;
++        if (maxStorageMb.HasValue && maxStorageMb.Value > 0) MaxStorageMb = maxStorageMb.Value;
++        if (apiRequestsPerMinute.HasValue && apiRequestsPerMinute.Value > 0) ApiRequestsPerMinute = apiRequestsPerMinute.Value;
+         IncludedModules = modules;
+         PriceMonthlyUsd = price;
++        if (priceAnnualUsd.HasValue) PriceAnnualUsd = priceAnnualUsd.Value;
++        if (priceMonthlyEtb.HasValue) PriceMonthlyEtb = priceMonthlyEtb.Value;
++        if (priceAnnualEtb.HasValue) PriceAnnualEtb = priceAnnualEtb.Value;
++        if (isPublic.HasValue) IsPublic = isPublic.Value;
+     }
+ 
+     public void Deactivate() => IsActive = false;
+     public void Activate() => IsActive = true;
++    public void Archive() { IsArchived = true; IsActive = false; }
++    public void Unarchive() { IsArchived = false; IsActive = true; }
+ }
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/TenantModule.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/TenantModule.cs
+index adcddd9..25de7d6 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/TenantModule.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Domain/Entities/TenantModule.cs
+@@ -7,6 +7,9 @@ public class TenantModule : BaseEntity
+     public Guid TenantId { get; set; }
+     public string ModuleName { get; set; } = string.Empty;
+     public bool IsEnabled { get; set; }
++    public bool IsOverride { get; set; }
++    public string? OverrideReason { get; set; }
++    public DateTimeOffset? ExpiresAt { get; set; }
+     public DateTimeOffset? EnabledAt { get; set; }
+     public DateTimeOffset? DisabledAt { get; set; }
+ 
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Jobs/TenantDailyUsageSnapshotJob.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Jobs/TenantDailyUsageSnapshotJob.cs
+new file mode 100644
+index 0000000..3a60ba1
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Jobs/TenantDailyUsageSnapshotJob.cs
+@@ -0,0 +1,102 @@
++using Dapper;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Logging;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Jobs;
++
++/// <summary>
++/// Nightly Hangfire job that captures per-tenant usage metrics (users, projects, storage,
++/// open monitoring incidents) into platform.tenant_daily_usage for trend analytics.
++/// </summary>
++public sealed class TenantDailyUsageSnapshotJob(
++    IConfiguration configuration,
++    ILogger<TenantDailyUsageSnapshotJob> logger)
++{
++    public async Task ExecuteAsync(CancellationToken ct = default)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        if (string.IsNullOrWhiteSpace(connStr)) return;
++
++        try
++        {
++            await using var conn = new NpgsqlConnection(connStr);
++            var tenantIds = (await conn.QueryAsync<Guid>(
++                "SELECT id FROM platform.tenants WHERE is_deleted = false AND status <> 'Decommissioned'")).ToList();
++
++            var today = DateOnly.FromDateTime(DateTime.UtcNow);
++            var captured = 0;
++
++            foreach (var tenantId in tenantIds)
++            {
++                var totalUsers = await conn.ExecuteScalarAsync<int>(
++                    "SELECT COUNT(1) FROM identity.users WHERE organization_id = @TenantId AND is_deleted = false",
++                    new { TenantId = tenantId });
++
++                var activeUsers = await conn.ExecuteScalarAsync<int>(
++                    "SELECT COUNT(1) FROM identity.users WHERE organization_id = @TenantId AND is_deleted = false AND is_active = true",
++                    new { TenantId = tenantId });
++
++                var projects = await conn.ExecuteScalarAsync<int>(
++                    "SELECT COUNT(1) FROM projects.projects WHERE organization_id = @TenantId AND is_deleted = false",
++                    new { TenantId = tenantId });
++
++                long storageBytes = 0;
++                try
++                {
++                    storageBytes = await conn.ExecuteScalarAsync<long>(
++                        "SELECT COALESCE(SUM(file_size_bytes), 0) FROM content.documents WHERE organization_id = @TenantId AND is_deleted = false",
++                        new { TenantId = tenantId });
++                }
++                catch
++                {
++                    // Optional schema
++                }
++
++                int openIncidents = 0;
++                try
++                {
++                    openIncidents = await conn.ExecuteScalarAsync<int>(
++                        "SELECT COUNT(1) FROM monitoring.incidents WHERE organization_id = @TenantId AND status NOT IN ('Resolved', 'Closed')",
++                        new { TenantId = tenantId });
++                }
++                catch
++                {
++                    // Optional schema
++                }
++
++                await conn.ExecuteAsync(
++                    """
++                    INSERT INTO platform.tenant_daily_usage
++                        (tenant_id, snapshot_date, total_users_count, active_users_count, projects_count, storage_bytes, open_incidents_count)
++                    VALUES
++                        (@TenantId, @SnapshotDate, @TotalUsers, @ActiveUsers, @Projects, @StorageBytes, @OpenIncidents)
++                    ON CONFLICT (tenant_id, snapshot_date)
++                    DO UPDATE SET
++                        total_users_count = EXCLUDED.total_users_count,
++                        active_users_count = EXCLUDED.active_users_count,
++                        projects_count = EXCLUDED.projects_count,
++                        storage_bytes = EXCLUDED.storage_bytes,
++                        open_incidents_count = EXCLUDED.open_incidents_count
++                    """,
++                    new
++                    {
++                        TenantId = tenantId,
++                        SnapshotDate = today.ToDateTime(TimeOnly.MinValue),
++                        TotalUsers = totalUsers,
++                        ActiveUsers = activeUsers,
++                        Projects = projects,
++                        StorageBytes = storageBytes,
++                        OpenIncidents = openIncidents
++                    });
++                captured++;
++            }
++
++            logger.LogInformation("TenantDailyUsageSnapshotJob captured daily metrics for {Count} tenants.", captured);
++        }
++        catch (Exception ex)
++        {
++            logger.LogError(ex, "TenantDailyUsageSnapshotJob failed.");
++        }
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/Configurations/SubscriptionPackageConfiguration.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/Configurations/SubscriptionPackageConfiguration.cs
+index d007b91..fc2cade 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/Configurations/SubscriptionPackageConfiguration.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Persistence/Configurations/SubscriptionPackageConfiguration.cs
+@@ -12,7 +12,12 @@ public class SubscriptionPackageConfiguration : IEntityTypeConfiguration<Subscri
+         builder.HasKey(p => p.Id);
+ 
+         builder.Property(p => p.Name).HasMaxLength(100).IsRequired();
++        builder.Property(p => p.Code).HasMaxLength(50);
++        builder.Property(p => p.BadgeText).HasMaxLength(40);
+         builder.Property(p => p.PriceMonthlyUsd).HasPrecision(10, 2);
++        builder.Property(p => p.PriceAnnualUsd).HasPrecision(10, 2);
++        builder.Property(p => p.PriceMonthlyEtb).HasPrecision(12, 2);
++        builder.Property(p => p.PriceAnnualEtb).HasPrecision(12, 2);
+         builder.Property(p => p.IncludedModules)
+             .HasColumnType("text[]");
+ 
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/PlatformMaintenanceState.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/PlatformMaintenanceState.cs
+new file mode 100644
+index 0000000..db252cb
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/PlatformMaintenanceState.cs
+@@ -0,0 +1,83 @@
++using Dapper;
++using Microsoft.Extensions.Caching.Memory;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Logging;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Services;
++
++public sealed class PlatformMaintenanceState(
++    IMemoryCache cache,
++    IConfiguration configuration,
++    ILogger<PlatformMaintenanceState> logger) : IPlatformMaintenanceState
++{
++    private const string MaintenanceCacheKey = "platform:state:maintenance_mode";
++    private const string DisabledModulesCacheKey = "platform:state:disabled_modules";
++    private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(15);
++
++    public async Task<bool> IsMaintenanceModeEnabledAsync(CancellationToken ct = default)
++    {
++        return await cache.GetOrCreateAsync(MaintenanceCacheKey, async entry =>
++        {
++            entry.AbsoluteExpirationRelativeToNow = CacheTtl;
++            var connStr = configuration.GetConnectionString("DefaultConnection");
++            if (string.IsNullOrWhiteSpace(connStr)) return false;
++            try
++            {
++                await using var conn = new NpgsqlConnection(connStr);
++                return await conn.ExecuteScalarAsync<bool>(
++                    "SELECT COALESCE((SELECT is_enabled FROM platform.feature_flags WHERE key = 'platform.maintenance_mode' AND is_deleted = false LIMIT 1), false)");
++            }
++            catch (Exception ex)
++            {
++                logger.LogDebug(ex, "Maintenance mode check skipped.");
++                return false;
++            }
++        });
++    }
++
++    public async Task<bool> IsModuleGloballyDisabledAsync(string moduleName, CancellationToken ct = default)
++    {
++        var map = await GetDisabledModulesAsync(ct);
++        return map.ContainsKey(moduleName);
++    }
++
++    public async Task<string?> GetModuleMaintenanceMessageAsync(string moduleName, CancellationToken ct = default)
++    {
++        var map = await GetDisabledModulesAsync(ct);
++        return map.TryGetValue(moduleName, out var msg) ? msg : null;
++    }
++
++    public void Invalidate()
++    {
++        cache.Remove(MaintenanceCacheKey);
++        cache.Remove(DisabledModulesCacheKey);
++    }
++
++    private sealed record DisabledModuleRow(string ModuleName, string? MaintenanceMessage);
++
++    private async Task<Dictionary<string, string?>> GetDisabledModulesAsync(CancellationToken ct)
++    {
++        return await cache.GetOrCreateAsync(DisabledModulesCacheKey, async entry =>
++        {
++            entry.AbsoluteExpirationRelativeToNow = CacheTtl;
++            var result = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
++            var connStr = configuration.GetConnectionString("DefaultConnection");
++            if (string.IsNullOrWhiteSpace(connStr)) return result;
++            try
++            {
++                await using var conn = new NpgsqlConnection(connStr);
++                var rows = await conn.QueryAsync<DisabledModuleRow>(
++                    "SELECT module_name AS ModuleName, maintenance_message AS MaintenanceMessage FROM platform.module_catalog WHERE globally_enabled = false");
++                foreach (var row in rows)
++                    result[row.ModuleName] = row.MaintenanceMessage;
++            }
++            catch (Exception ex)
++            {
++                logger.LogDebug(ex, "Module catalog kill-switch lookup skipped.");
++            }
++            return result;
++        }) ?? new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
++    }
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/SupportImpersonationService.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/SupportImpersonationService.cs
+new file mode 100644
+index 0000000..9b80867
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/SupportImpersonationService.cs
+@@ -0,0 +1,150 @@
++using System.Security.Cryptography;
++using System.Text;
++using System.Text.Json;
++using Dapper;
++using Microsoft.Extensions.Configuration;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++using NGO.PMS.SharedKernel.Exceptions;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Services;
++
++/// <summary>
++/// Issues short-lived (15-minute), HMAC-SHA256 signed JWTs for audited SuperAdmin support impersonation
++/// and records an immutable row in audit.audit_logs.
++/// </summary>
++public sealed class SupportImpersonationService(IConfiguration configuration) : ISupportImpersonationService
++{
++    public async Task<ImpersonationTokenResult> IssueImpersonationTokenAsync(
++        Guid tenantId,
++        Guid targetUserId,
++        Guid superAdminId,
++        string superAdminEmail,
++        string reason,
++        string? ipAddress,
++        CancellationToken ct = default)
++    {
++        if (string.IsNullOrWhiteSpace(reason))
++            throw new BusinessRuleException("A support reason is required to impersonate a tenant administrator.");
++
++        var connStr = configuration.GetConnectionString("DefaultConnection")
++            ?? throw new InvalidOperationException("DefaultConnection not configured.");
++
++        var jwtSection = configuration.GetSection("JwtSettings");
++        var secretKey = jwtSection["SecretKey"]
++            ?? throw new InvalidOperationException("JwtSettings:SecretKey not configured.");
++        var issuer = jwtSection["Issuer"] ?? "EthelPMS";
++        var audience = jwtSection["Audience"] ?? "EthelPMS";
++
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var tenant = await conn.QueryFirstOrDefaultAsync<TenantLookupRow>(
++            "SELECT id AS Id, slug AS Slug, status AS Status FROM platform.tenants WHERE id = @TenantId AND is_deleted = false",
++            new { TenantId = tenantId })
++            ?? throw new NotFoundException("Tenant", tenantId);
++
++        var user = await conn.QueryFirstOrDefaultAsync<TargetUserRow>(
++            """
++            SELECT id AS Id, email AS Email, first_name AS FirstName, last_name AS LastName, is_active AS IsActive
++            FROM identity.users
++            WHERE id = @UserId AND organization_id = @TenantId AND is_deleted = false
++            """,
++            new { UserId = targetUserId, TenantId = tenantId })
++            ?? throw new NotFoundException("TenantUser", targetUserId);
++
++        if (!user.IsActive)
++            throw new BusinessRuleException("Cannot impersonate an inactive user account.");
++
++        var roles = (await conn.QueryAsync<string>(
++            """
++            SELECT r.name
++            FROM identity.user_roles ur
++            JOIN identity.roles r ON r.id = ur.role_id
++            WHERE ur.user_id = @UserId AND r.is_deleted = false
++            """,
++            new { UserId = targetUserId })).ToArray();
++
++        if (roles.Length == 0)
++            roles = ["Organization Admin"];
++
++        var now = DateTimeOffset.UtcNow;
++        var expiresAt = now.AddMinutes(15);
++
++        var header = new Dictionary<string, object>
++        {
++            ["alg"] = "HS256",
++            ["typ"] = "JWT"
++        };
++
++        var payload = new Dictionary<string, object>
++        {
++            ["sub"] = user.Id.ToString(),
++            ["email"] = user.Email,
++            ["name"] = $"{user.FirstName} {user.LastName}".Trim(),
++            ["tenant_id"] = tenant.Id.ToString(),
++            ["org_id"] = tenant.Id.ToString(),
++            ["roles"] = roles.Length == 1 ? roles[0] : roles,
++            ["impersonated_by"] = superAdminId.ToString(),
++            ["impersonated_by_email"] = superAdminEmail,
++            ["impersonation"] = "true",
++            ["jti"] = Guid.NewGuid().ToString(),
++            ["iss"] = issuer,
++            ["aud"] = audience,
++            ["iat"] = now.ToUnixTimeSeconds(),
++            ["nbf"] = now.ToUnixTimeSeconds(),
++            ["exp"] = expiresAt.ToUnixTimeSeconds()
++        };
++
++        var token = SignHs256(header, payload, secretKey);
++
++        // Write immutable audit record
++        var auditPayload = JsonSerializer.Serialize(new
++        {
++            action = "SUPPORT_IMPERSONATION",
++            target_user_id = user.Id,
++            target_email = user.Email,
++            tenant_id = tenant.Id,
++            tenant_slug = tenant.Slug,
++            reason = reason.Trim(),
++            expires_at = expiresAt
++        });
++
++        await conn.ExecuteAsync(
++            """
++            INSERT INTO audit.audit_logs
++                (table_name, schema_name, entity_id, operation, new_values, user_id, user_email, organization_id, ip_address, timestamp)
++            VALUES
++                ('users', 'identity', @EntityId, 'IMPERSONAT', @NewValues::jsonb, @ActorId, @ActorEmail, @OrgId, @Ip, NOW())
++            """,
++            new
++            {
++                EntityId = user.Id.ToString(),
++                NewValues = auditPayload,
++                ActorId = superAdminId,
++                ActorEmail = superAdminEmail,
++                OrgId = tenant.Id,
++                Ip = ipAddress
++            });
++
++        return new ImpersonationTokenResult(token, expiresAt, user.Id, user.Email, tenant.Id, tenant.Slug);
++    }
++
++    private static string SignHs256(Dictionary<string, object> header, Dictionary<string, object> payload, string secret)
++    {
++        var headerJson = JsonSerializer.SerializeToUtf8Bytes(header);
++        var payloadJson = JsonSerializer.SerializeToUtf8Bytes(payload);
++        var headerB64 = Base64UrlEncode(headerJson);
++        var payloadB64 = Base64UrlEncode(payloadJson);
++        var signingInput = $"{headerB64}.{payloadB64}";
++
++        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
++        var signature = hmac.ComputeHash(Encoding.UTF8.GetBytes(signingInput));
++        return $"{signingInput}.{Base64UrlEncode(signature)}";
++    }
++
++    private static string Base64UrlEncode(byte[] bytes) =>
++        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
++
++    private sealed record TenantLookupRow(Guid Id, string Slug, string Status);
++    private sealed record TargetUserRow(Guid Id, string Email, string FirstName, string LastName, bool IsActive);
++}
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/TenantSessionRevoker.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/TenantSessionRevoker.cs
+new file mode 100644
+index 0000000..5b4e607
+--- /dev/null
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Infrastructure/Services/TenantSessionRevoker.cs
+@@ -0,0 +1,62 @@
++using Dapper;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Logging;
++using NGO.PMS.PlatformAdmin.Application.Abstractions;
++using Npgsql;
++
++namespace NGO.PMS.PlatformAdmin.Infrastructure.Services;
++
++public sealed class TenantSessionRevoker(
++    IConfiguration configuration,
++    ILogger<TenantSessionRevoker> logger) : ITenantSessionRevoker
++{
++    public async Task<int> RevokeAllForTenantAsync(Guid tenantId, CancellationToken ct = default)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        if (string.IsNullOrWhiteSpace(connStr)) return 0;
++
++        try
++        {
++            await using var conn = new NpgsqlConnection(connStr);
++            return await conn.ExecuteAsync(
++                """
++                UPDATE identity.refresh_tokens rt
++                SET revoked_at = NOW()
++                FROM identity.users u
++                WHERE rt.user_id = u.id
++                  AND u.organization_id = @TenantId
++                  AND rt.revoked_at IS NULL
++                """,
++                new { TenantId = tenantId });
++        }
++        catch (Exception ex)
++        {
++            logger.LogWarning(ex, "Could not revoke refresh tokens for tenant {TenantId}", tenantId);
++            return 0;
++        }
++    }
++
++    public async Task<int> RevokeAllForUserAsync(Guid userId, CancellationToken ct = default)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        if (string.IsNullOrWhiteSpace(connStr)) return 0;
++
++        try
++        {
++            await using var conn = new NpgsqlConnection(connStr);
++            return await conn.ExecuteAsync(
++                """
++                UPDATE identity.refresh_tokens
++                SET revoked_at = NOW()
++                WHERE user_id = @UserId
++                  AND revoked_at IS NULL
++                """,
++                new { UserId = userId });
++        }
++        catch (Exception ex)
++        {
++            logger.LogWarning(ex, "Could not revoke refresh tokens for user {UserId}", userId);
++            return 0;
++        }
++    }
++}

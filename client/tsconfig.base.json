@@ -45,7 +45,9 @@
       "@ethelpms/modules/partnerships": ["./libs/modules/partnerships/src/index.ts"],
       "@ethelpms/modules/reports": ["./libs/modules/reports/src/index.ts"],
       "@ethelpms/modules/import-export": ["./libs/modules/import-export/src/index.ts"],
-      "@ethelpms/modules/field-ops": ["./libs/modules/field-ops/src/index.ts"]
+      "@ethelpms/modules/field-ops": ["./libs/modules/field-ops/src/index.ts"],
+      "@ethelpms/monitoring/data-access": ["./libs/monitoring/data-access/src/index.ts"],
+      "@ethelpms/monitoring/ui": ["./libs/monitoring/ui/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

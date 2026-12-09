@@ -18,4 +18,14 @@ public record TenantDetailDto(
     DateTimeOffset CreatedAt,
     DateTimeOffset? ActivatedAt,
     DateTimeOffset? SuspendedAt,
-    string? SuspensionReason);
+    string? SuspensionReason,
+    int MaxStorageMb = 2048,
+    int ApiRequestsPerMinute = 300,
+    DateTimeOffset? PausedAt = null,
+    string? PauseReason = null,
+    DateTimeOffset? DecommissionedAt = null,
+    string? DecommissionReason = null,
+    DateTimeOffset? TrialStartedAt = null,
+    DateTimeOffset? TrialEndsAt = null,
+    int TrialExtendedCount = 0,
+    string TrialLockMode = "ReadOnly");

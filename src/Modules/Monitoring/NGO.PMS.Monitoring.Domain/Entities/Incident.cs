@@ -1,4 +1,6 @@
 using NGO.PMS.Monitoring.Domain.Enums;
+using NGO.PMS.Monitoring.Domain.Events;
+using NGO.PMS.SharedKernel.Domain;
 
 namespace NGO.PMS.Monitoring.Domain.Entities;
 
@@ -36,6 +38,10 @@ public class Incident
     public IReadOnlyCollection<IncidentOccurrence> Occurrences => _occurrences.AsReadOnly();
     public IReadOnlyCollection<IncidentNote> Notes => _notes.AsReadOnly();
 
+    private readonly List<IDomainEvent> _domainEvents = [];
+    public IReadOnlyCollection<IDomainEvent> DomainEvents => _domainEvents.AsReadOnly();
+    public void ClearDomainEvents() => _domainEvents.Clear();
+
     private Incident() { }
 
     public static Incident Create(
@@ -55,7 +61,7 @@ public class Incident
         DateTimeOffset firstOccurrence,
         Guid? organizationId)
     {
-        return new Incident
+        var incident = new Incident
         {
             Id = Guid.NewGuid(),
             Title = title,
@@ -80,6 +86,19 @@ public class Incident
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow
         };
+
+        incident._domainEvents.Add(new IncidentCreatedDomainEvent(
+            incident.Id, incident.IncidentNumber, incident.Title,
+            incident.Scope, incident.Severity, incident.AffectedTenantCount));
+
+        if (severity == IncidentSeverity.Critical || scope == IncidentScope.Platform)
+        {
+            incident._domainEvents.Add(new CriticalIncidentDetectedDomainEvent(
+                incident.Id, incident.IncidentNumber, incident.Title,
+                incident.Scope, incident.Severity, incident.AffectedTenantCount));
+        }
+
+        return incident;
     }
 
     public void Acknowledge()
@@ -105,9 +124,11 @@ public class Incident
 
     public void Resolve()
     {
+        var now = DateTimeOffset.UtcNow;
         Status = IncidentStatus.Resolved;
-        ResolvedAt = DateTimeOffset.UtcNow;
-        UpdatedAt = DateTimeOffset.UtcNow;
+        ResolvedAt = now;
+        UpdatedAt = now;
+        _domainEvents.Add(new IncidentResolvedDomainEvent(Id, IncidentNumber, Title, now));
     }
 
     public void Reopen()

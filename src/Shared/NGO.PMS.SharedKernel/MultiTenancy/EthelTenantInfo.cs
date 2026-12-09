@@ -29,6 +29,9 @@ public class EthelTenantInfo
     // ── Custom Properties ────────────────────────────────
 
     public bool IsActive { get; set; }
+    public string Status { get; set; } = "Active";
+    public DateTimeOffset? TrialEndsAt { get; set; }
+    public string TrialLockMode { get; set; } = "ReadOnly";
     public string SubscriptionTier { get; set; } = "free";
     public int MaxUsers { get; set; }
     public int MaxProjects { get; set; }

@@ -1,0 +1,29 @@
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs
+index c8d66b2..1e4b2c3 100644
+--- a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs
+@@ -17,8 +17,9 @@ public static class MonitoringInfrastructureExtensions
+         this IServiceCollection services,
+         IConfiguration configuration)
+     {
+-        var connectionString = configuration.GetConnectionString("Default")
+-            ?? throw new InvalidOperationException("Connection string 'Default' not found.");
++        var connectionString = configuration.GetConnectionString("DefaultConnection")
++            ?? configuration.GetConnectionString("Default")
++            ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
+ 
+         services.AddDbContext<MonitoringDbContext>(options =>
+             options
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformMaintenanceState.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformMaintenanceState.cs
+index 5dde19b..43bbbcb 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformMaintenanceState.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Abstractions/IPlatformMaintenanceState.cs
+@@ -1,7 +1,7 @@
+ namespace NGO.PMS.PlatformAdmin.Application.Abstractions;
+ 
+ /// <summary>
+-/// Cached platform-wide operational guardrails (maintenance mode & global module kill-switch).
++/// Cached platform-wide operational guardrails (maintenance mode and global module kill-switch).
+ /// </summary>
+ public interface IPlatformMaintenanceState
+ {

@@ -28,7 +28,17 @@ public class UpdateSubscriptionPackageCommandHandler : IRequestHandler<UpdateSub
             request.MaxUsers,
             request.MaxProjects,
             request.IncludedModules,
-            request.PriceMonthlyUsd);
+            request.PriceMonthlyUsd,
+            request.Code,
+            request.Description,
+            request.BadgeText,
+            request.SortOrder,
+            request.PriceAnnualUsd,
+            request.PriceMonthlyEtb,
+            request.PriceAnnualEtb,
+            request.MaxStorageMb,
+            request.ApiRequestsPerMinute,
+            request.IsPublic);
 
         await _db.SaveChangesAsync(cancellationToken);
     }

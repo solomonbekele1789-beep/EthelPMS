@@ -1,0 +1,1697 @@
+diff --git a/docs/plans/monitoring/MONITORING-MASTER-PLAN.md b/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
+index cdb2f30..7545a5b 100644
+--- a/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
++++ b/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
+@@ -20,12 +20,12 @@
+ 
+ | Stage | Title | Backend | Frontend | Status |
+ |-------|-------|---------|----------|--------|
+-| 1 | Module scaffold + DB schema | [ ] | — | Not started |
+-| 2 | OTel instrumentation + ingestion pipeline | [ ] | — | Not started |
+-| 3 | Incident correlation engine | [ ] | — | Not started |
+-| 4 | Health check infrastructure | [ ] | — | Not started |
+-| 5 | Incident domain + application layer | [ ] | — | Not started |
+-| 6 | Monitoring API (controllers + permissions) | [ ] | — | Not started |
++| 1 | Module scaffold + DB schema | [x] | — | Done |
++| 2 | OTel instrumentation + ingestion pipeline | [x] | — | Done |
++| 3 | Incident correlation engine | [x] | — | Done |
++| 4 | Health check infrastructure | [x] | — | Done |
++| 5 | Incident domain + application layer | [x] | — | Done |
++| 6 | Monitoring API (controllers + permissions) | [x] | — | Done (seed SuperAdmin perms pending) |
+ | 7 | Notifications integration | [ ] | — | Not started |
+ | 8 | Frontend — Angular module scaffold | — | [ ] | Not started |
+ | 9 | Frontend — System Health Overview page | — | [ ] | Not started |
+diff --git a/src/Host/NGO.PMS.API/Program.cs b/src/Host/NGO.PMS.API/Program.cs
+index 478f62b..6feea49 100644
+--- a/src/Host/NGO.PMS.API/Program.cs
++++ b/src/Host/NGO.PMS.API/Program.cs
+@@ -622,12 +622,12 @@ try
+     RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Infrastructure.Jobs.CorrelateEventsJob>(
+         "monitoring-correlate",
+         job => job.ExecuteAsync(CancellationToken.None),
+-        "*/60 * * * * *");
++        Cron.Minutely());
+ 
+     RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Infrastructure.Jobs.HealthCheckPollerJob>(
+         "monitoring-healthcheck",
+         job => job.ExecuteAsync(CancellationToken.None),
+-        "*/60 * * * * *");
++        Cron.Minutely());
+ }
+ catch (Exception ex) when (ex is Hangfire.PostgreSql.PostgreSqlDistributedLockException
+                                or Npgsql.NpgsqlException
+@@ -643,6 +643,10 @@ app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.Health
+ {
+     Predicate = check => check.Tags.Contains("ready")
+ });
++app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
++{
++    Predicate = _ => false
++});
+ 
+ app.Run();
+ 
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Controllers/AlertThresholdsController.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Controllers/AlertThresholdsController.cs
+new file mode 100644
+index 0000000..b65d9ef
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Controllers/AlertThresholdsController.cs
+@@ -0,0 +1,53 @@
++using MediatR;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using NGO.PMS.Monitoring.API.Permissions;
++using NGO.PMS.Monitoring.Application.Commands.UpdateAlertThreshold;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Queries.GetAlertThresholds;
++using NGO.PMS.SharedKernel.Authorization;
++
++namespace NGO.PMS.Monitoring.API.Controllers;
++
++[ApiController]
++[Route("api/monitoring/thresholds")]
++[Authorize]
++public sealed class AlertThresholdsController : ControllerBase
++{
++    private readonly ISender _sender;
++
++    public AlertThresholdsController(ISender sender) => _sender = sender;
++
++    [HttpGet]
++    [RequirePermission(MonitoringPermissions.ViewHealth)]
++    public async Task<ActionResult<List<AlertThresholdDto>>> GetThresholds()
++    {
++        var result = await _sender.Send(new GetAlertThresholdsQuery(), HttpContext.RequestAborted);
++        return Ok(result);
++    }
++
++    [HttpPut("{id:guid}")]
++    [RequirePermission(MonitoringPermissions.ManageThresholds)]
++    public async Task<ActionResult<AlertThresholdDto>> UpdateThreshold(
++        Guid id,
++        [FromBody] UpdateAlertThresholdRequest request)
++    {
++        var result = await _sender.Send(
++            new UpdateAlertThresholdCommand(
++                id,
++                request.WarningThreshold,
++                request.CriticalThreshold,
++                request.EvaluationWindowMinutes,
++                request.ConsecutiveBreachesForIncident,
++                request.IsEnabled),
++            HttpContext.RequestAborted);
++        return Ok(result);
++    }
++}
++
++public sealed record UpdateAlertThresholdRequest(
++    decimal WarningThreshold,
++    decimal CriticalThreshold,
++    int EvaluationWindowMinutes,
++    int ConsecutiveBreachesForIncident,
++    bool IsEnabled);
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Controllers/IncidentsController.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Controllers/IncidentsController.cs
+new file mode 100644
+index 0000000..a5f4a06
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Controllers/IncidentsController.cs
+@@ -0,0 +1,130 @@
++using MediatR;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using NGO.PMS.Monitoring.API.Permissions;
++using NGO.PMS.Monitoring.Application.Commands.AcknowledgeIncident;
++using NGO.PMS.Monitoring.Application.Commands.AddIncidentNote;
++using NGO.PMS.Monitoring.Application.Commands.AssignIncident;
++using NGO.PMS.Monitoring.Application.Commands.ReopenIncident;
++using NGO.PMS.Monitoring.Application.Commands.ResolveIncident;
++using NGO.PMS.Monitoring.Application.Commands.StartInvestigation;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Queries.GetIncidentDetail;
++using NGO.PMS.Monitoring.Application.Queries.GetIncidents;
++using NGO.PMS.Monitoring.Domain.Enums;
++using NGO.PMS.SharedKernel.Api;
++using NGO.PMS.SharedKernel.Authorization;
++
++namespace NGO.PMS.Monitoring.API.Controllers;
++
++[ApiController]
++[Route("api/monitoring/incidents")]
++[Authorize]
++public sealed class IncidentsController : ControllerBase
++{
++    private readonly ISender _sender;
++
++    public IncidentsController(ISender sender) => _sender = sender;
++
++    [HttpGet]
++    [RequirePermission(MonitoringPermissions.ViewIncidents)]
++    public async Task<ActionResult<PagedResponse<IncidentSummaryDto>>> GetIncidents(
++        [FromQuery] IncidentScope? scope,
++        [FromQuery] IncidentSeverity[]? severity,
++        [FromQuery] IncidentStatus[]? status,
++        [FromQuery] string? module,
++        [FromQuery] Guid? tenantId,
++        [FromQuery] DateTimeOffset? fromDate,
++        [FromQuery] DateTimeOffset? toDate,
++        [FromQuery] string? search,
++        [FromQuery] string? searchTerm,
++        [FromQuery] string? sortBy,
++        [FromQuery] string? sortDirection,
++        [FromQuery] int page = 1,
++        [FromQuery] int pageSize = 20)
++    {
++        var query = new GetIncidentsQuery
++        {
++            Scope = scope,
++            Severity = severity,
++            Status = status,
++            Module = module,
++            TenantId = tenantId,
++            FromDate = fromDate,
++            ToDate = toDate,
++            Search = search,
++            SearchTerm = searchTerm,
++            SortBy = sortBy,
++            SortDir = string.IsNullOrWhiteSpace(sortDirection) ? "desc" : sortDirection,
++            Page = page,
++            PageSize = pageSize
++        };
++
++        var result = await _sender.Send(query, HttpContext.RequestAborted);
++        return Ok(result);
++    }
++
++    [HttpGet("{id:guid}")]
++    [RequirePermission(MonitoringPermissions.ViewIncidents)]
++    public async Task<ActionResult<IncidentDetailDto>> GetIncidentDetail(Guid id)
++    {
++        var result = await _sender.Send(new GetIncidentDetailQuery(id), HttpContext.RequestAborted);
++        return Ok(result);
++    }
++
++    [HttpPost("{id:guid}/acknowledge")]
++    [RequirePermission(MonitoringPermissions.ManageIncidents)]
++    public async Task<IActionResult> Acknowledge(Guid id)
++    {
++        await _sender.Send(new AcknowledgeIncidentCommand(id), HttpContext.RequestAborted);
++        return NoContent();
++    }
++
++    [HttpPost("{id:guid}/assign")]
++    [RequirePermission(MonitoringPermissions.ManageIncidents)]
++    public async Task<IActionResult> Assign(Guid id, [FromBody] AssignIncidentRequest request)
++    {
++        await _sender.Send(new AssignIncidentCommand(id, request.AssignedTo), HttpContext.RequestAborted);
++        return NoContent();
++    }
++
++    [HttpPost("{id:guid}/investigate")]
++    [RequirePermission(MonitoringPermissions.ManageIncidents)]
++    public async Task<IActionResult> StartInvestigation(Guid id)
++    {
++        await _sender.Send(new StartInvestigationCommand(id), HttpContext.RequestAborted);
++        return NoContent();
++    }
++
++    [HttpPost("{id:guid}/resolve")]
++    [RequirePermission(MonitoringPermissions.ManageIncidents)]
++    public async Task<IActionResult> Resolve(Guid id, [FromBody] ResolveIncidentRequest? request)
++    {
++        await _sender.Send(
++            new ResolveIncidentCommand(id, request?.ResolutionNote),
++            HttpContext.RequestAborted);
++        return NoContent();
++    }
++
++    [HttpPost("{id:guid}/reopen")]
++    [RequirePermission(MonitoringPermissions.ManageIncidents)]
++    public async Task<IActionResult> Reopen(Guid id)
++    {
++        await _sender.Send(new ReopenIncidentCommand(id), HttpContext.RequestAborted);
++        return NoContent();
++    }
++
++    [HttpPost("{id:guid}/notes")]
++    [RequirePermission(MonitoringPermissions.ManageIncidents)]
++    public async Task<ActionResult<IncidentNoteDto>> AddNote(Guid id, [FromBody] AddIncidentNoteRequest request)
++    {
++        var note = await _sender.Send(
++            new AddIncidentNoteCommand(id, request.Content),
++            HttpContext.RequestAborted);
++        return Ok(note);
++    }
++}
++
++public sealed record AssignIncidentRequest(Guid AssignedTo);
++public sealed record ResolveIncidentRequest(string? ResolutionNote);
++public sealed record AddIncidentNoteRequest(string Content);
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Controllers/SystemHealthController.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Controllers/SystemHealthController.cs
+new file mode 100644
+index 0000000..1ec7985
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Controllers/SystemHealthController.cs
+@@ -0,0 +1,45 @@
++using MediatR;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using NGO.PMS.Monitoring.API.Permissions;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Queries.GetPlatformHealthDashboard;
++using NGO.PMS.Monitoring.Application.Queries.GetSystemHealthSummary;
++using NGO.PMS.Monitoring.Application.Queries.GetTenantHealth;
++using NGO.PMS.SharedKernel.Authorization;
++
++namespace NGO.PMS.Monitoring.API.Controllers;
++
++[ApiController]
++[Route("api/monitoring/health")]
++[Authorize]
++public sealed class SystemHealthController : ControllerBase
++{
++    private readonly ISender _sender;
++
++    public SystemHealthController(ISender sender) => _sender = sender;
++
++    [HttpGet("summary")]
++    [RequirePermission(MonitoringPermissions.ViewHealth)]
++    public async Task<ActionResult<SystemHealthSummaryDto>> GetSummary()
++    {
++        var result = await _sender.Send(new GetSystemHealthSummaryQuery(), HttpContext.RequestAborted);
++        return Ok(result);
++    }
++
++    [HttpGet("tenants")]
++    [RequirePermission(MonitoringPermissions.ViewHealth)]
++    public async Task<ActionResult<List<TenantHealthDto>>> GetTenantHealth()
++    {
++        var result = await _sender.Send(new GetTenantHealthQuery(), HttpContext.RequestAborted);
++        return Ok(result);
++    }
++
++    [HttpGet("dashboard")]
++    [RequirePermission(MonitoringPermissions.ViewHealth)]
++    public async Task<ActionResult<PlatformHealthDashboardDto>> GetDashboard()
++    {
++        var result = await _sender.Send(new GetPlatformHealthDashboardQuery(), HttpContext.RequestAborted);
++        return Ok(result);
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Permissions/MonitoringPermissions.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Permissions/MonitoringPermissions.cs
+new file mode 100644
+index 0000000..36f01e3
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.API/Permissions/MonitoringPermissions.cs
+@@ -0,0 +1,9 @@
++namespace NGO.PMS.Monitoring.API.Permissions;
++
++public static class MonitoringPermissions
++{
++    public const string ViewIncidents = "monitoring.incidents.view";
++    public const string ManageIncidents = "monitoring.incidents.manage";
++    public const string ViewHealth = "monitoring.health.view";
++    public const string ManageThresholds = "monitoring.thresholds.manage";
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AcknowledgeIncident/AcknowledgeIncidentCommand.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AcknowledgeIncident/AcknowledgeIncidentCommand.cs
+new file mode 100644
+index 0000000..b723d73
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AcknowledgeIncident/AcknowledgeIncidentCommand.cs
+@@ -0,0 +1,5 @@
++using MediatR;
++
++namespace NGO.PMS.Monitoring.Application.Commands.AcknowledgeIncident;
++
++public sealed record AcknowledgeIncidentCommand(Guid IncidentId) : IRequest;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AcknowledgeIncident/AcknowledgeIncidentCommandHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AcknowledgeIncident/AcknowledgeIncidentCommandHandler.cs
+new file mode 100644
+index 0000000..8963a46
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AcknowledgeIncident/AcknowledgeIncidentCommandHandler.cs
+@@ -0,0 +1,21 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.SharedKernel.Exceptions;
++
++namespace NGO.PMS.Monitoring.Application.Commands.AcknowledgeIncident;
++
++public sealed class AcknowledgeIncidentCommandHandler : IRequestHandler<AcknowledgeIncidentCommand>
++{
++    private readonly IMonitoringRepository _repository;
++
++    public AcknowledgeIncidentCommandHandler(IMonitoringRepository repository) => _repository = repository;
++
++    public async Task Handle(AcknowledgeIncidentCommand request, CancellationToken cancellationToken)
++    {
++        var incident = await _repository.GetIncidentByIdAsync(request.IncidentId, cancellationToken)
++            ?? throw new NotFoundException("Incident", request.IncidentId);
++
++        incident.Acknowledge();
++        await _repository.SaveChangesAsync(cancellationToken);
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AcknowledgeIncident/AcknowledgeIncidentCommandValidator.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AcknowledgeIncident/AcknowledgeIncidentCommandValidator.cs
+new file mode 100644
+index 0000000..6cd2467
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AcknowledgeIncident/AcknowledgeIncidentCommandValidator.cs
+@@ -0,0 +1,11 @@
++using FluentValidation;
++
++namespace NGO.PMS.Monitoring.Application.Commands.AcknowledgeIncident;
++
++public sealed class AcknowledgeIncidentCommandValidator : AbstractValidator<AcknowledgeIncidentCommand>
++{
++    public AcknowledgeIncidentCommandValidator()
++    {
++        RuleFor(x => x.IncidentId).NotEmpty();
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AddIncidentNote/AddIncidentNoteCommand.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AddIncidentNote/AddIncidentNoteCommand.cs
+new file mode 100644
+index 0000000..3d6ed2b
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AddIncidentNote/AddIncidentNoteCommand.cs
+@@ -0,0 +1,6 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++
++namespace NGO.PMS.Monitoring.Application.Commands.AddIncidentNote;
++
++public sealed record AddIncidentNoteCommand(Guid IncidentId, string Content) : IRequest<IncidentNoteDto>;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AddIncidentNote/AddIncidentNoteCommandHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AddIncidentNote/AddIncidentNoteCommandHandler.cs
+new file mode 100644
+index 0000000..d724eee
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AddIncidentNote/AddIncidentNoteCommandHandler.cs
+@@ -0,0 +1,43 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.SharedKernel.Domain;
++using NGO.PMS.SharedKernel.Exceptions;
++
++namespace NGO.PMS.Monitoring.Application.Commands.AddIncidentNote;
++
++public sealed class AddIncidentNoteCommandHandler : IRequestHandler<AddIncidentNoteCommand, IncidentNoteDto>
++{
++    private readonly IMonitoringRepository _repository;
++    private readonly ICurrentUserService _currentUser;
++
++    public AddIncidentNoteCommandHandler(
++        IMonitoringRepository repository,
++        ICurrentUserService currentUser)
++    {
++        _repository = repository;
++        _currentUser = currentUser;
++    }
++
++    public async Task<IncidentNoteDto> Handle(AddIncidentNoteCommand request, CancellationToken cancellationToken)
++    {
++        var incident = await _repository.GetIncidentByIdAsync(request.IncidentId, cancellationToken)
++            ?? throw new NotFoundException("Incident", request.IncidentId);
++
++        var author = !string.IsNullOrWhiteSpace(_currentUser.FullName)
++            ? _currentUser.FullName
++            : _currentUser.Email;
++
++        incident.AddNote(request.Content.Trim(), author);
++        await _repository.SaveChangesAsync(cancellationToken);
++
++        var added = incident.Notes.OrderByDescending(n => n.CreatedAt).First();
++        return new IncidentNoteDto
++        {
++            Id = added.Id,
++            Content = added.Content,
++            CreatedBy = added.CreatedBy,
++            CreatedAt = added.CreatedAt
++        };
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AddIncidentNote/AddIncidentNoteCommandValidator.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AddIncidentNote/AddIncidentNoteCommandValidator.cs
+new file mode 100644
+index 0000000..54def7b
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AddIncidentNote/AddIncidentNoteCommandValidator.cs
+@@ -0,0 +1,12 @@
++using FluentValidation;
++
++namespace NGO.PMS.Monitoring.Application.Commands.AddIncidentNote;
++
++public sealed class AddIncidentNoteCommandValidator : AbstractValidator<AddIncidentNoteCommand>
++{
++    public AddIncidentNoteCommandValidator()
++    {
++        RuleFor(x => x.IncidentId).NotEmpty();
++        RuleFor(x => x.Content).NotEmpty().MaximumLength(2000);
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AssignIncident/AssignIncidentCommand.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AssignIncident/AssignIncidentCommand.cs
+new file mode 100644
+index 0000000..0fab609
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AssignIncident/AssignIncidentCommand.cs
+@@ -0,0 +1,5 @@
++using MediatR;
++
++namespace NGO.PMS.Monitoring.Application.Commands.AssignIncident;
++
++public sealed record AssignIncidentCommand(Guid IncidentId, Guid AssignedTo) : IRequest;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AssignIncident/AssignIncidentCommandHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AssignIncident/AssignIncidentCommandHandler.cs
+new file mode 100644
+index 0000000..4e7bd98
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AssignIncident/AssignIncidentCommandHandler.cs
+@@ -0,0 +1,21 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.SharedKernel.Exceptions;
++
++namespace NGO.PMS.Monitoring.Application.Commands.AssignIncident;
++
++public sealed class AssignIncidentCommandHandler : IRequestHandler<AssignIncidentCommand>
++{
++    private readonly IMonitoringRepository _repository;
++
++    public AssignIncidentCommandHandler(IMonitoringRepository repository) => _repository = repository;
++
++    public async Task Handle(AssignIncidentCommand request, CancellationToken cancellationToken)
++    {
++        var incident = await _repository.GetIncidentByIdAsync(request.IncidentId, cancellationToken)
++            ?? throw new NotFoundException("Incident", request.IncidentId);
++
++        incident.Assign(request.AssignedTo);
++        await _repository.SaveChangesAsync(cancellationToken);
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AssignIncident/AssignIncidentCommandValidator.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AssignIncident/AssignIncidentCommandValidator.cs
+new file mode 100644
+index 0000000..1a909d4
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/AssignIncident/AssignIncidentCommandValidator.cs
+@@ -0,0 +1,12 @@
++using FluentValidation;
++
++namespace NGO.PMS.Monitoring.Application.Commands.AssignIncident;
++
++public sealed class AssignIncidentCommandValidator : AbstractValidator<AssignIncidentCommand>
++{
++    public AssignIncidentCommandValidator()
++    {
++        RuleFor(x => x.IncidentId).NotEmpty();
++        RuleFor(x => x.AssignedTo).NotEmpty();
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ReopenIncident/ReopenIncidentCommand.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ReopenIncident/ReopenIncidentCommand.cs
+new file mode 100644
+index 0000000..0d8e66e
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ReopenIncident/ReopenIncidentCommand.cs
+@@ -0,0 +1,5 @@
++using MediatR;
++
++namespace NGO.PMS.Monitoring.Application.Commands.ReopenIncident;
++
++public sealed record ReopenIncidentCommand(Guid IncidentId) : IRequest;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ReopenIncident/ReopenIncidentCommandHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ReopenIncident/ReopenIncidentCommandHandler.cs
+new file mode 100644
+index 0000000..178a947
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ReopenIncident/ReopenIncidentCommandHandler.cs
+@@ -0,0 +1,21 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.SharedKernel.Exceptions;
++
++namespace NGO.PMS.Monitoring.Application.Commands.ReopenIncident;
++
++public sealed class ReopenIncidentCommandHandler : IRequestHandler<ReopenIncidentCommand>
++{
++    private readonly IMonitoringRepository _repository;
++
++    public ReopenIncidentCommandHandler(IMonitoringRepository repository) => _repository = repository;
++
++    public async Task Handle(ReopenIncidentCommand request, CancellationToken cancellationToken)
++    {
++        var incident = await _repository.GetIncidentByIdAsync(request.IncidentId, cancellationToken)
++            ?? throw new NotFoundException("Incident", request.IncidentId);
++
++        incident.Reopen();
++        await _repository.SaveChangesAsync(cancellationToken);
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ReopenIncident/ReopenIncidentCommandValidator.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ReopenIncident/ReopenIncidentCommandValidator.cs
+new file mode 100644
+index 0000000..d4190d6
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ReopenIncident/ReopenIncidentCommandValidator.cs
+@@ -0,0 +1,11 @@
++using FluentValidation;
++
++namespace NGO.PMS.Monitoring.Application.Commands.ReopenIncident;
++
++public sealed class ReopenIncidentCommandValidator : AbstractValidator<ReopenIncidentCommand>
++{
++    public ReopenIncidentCommandValidator()
++    {
++        RuleFor(x => x.IncidentId).NotEmpty();
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommand.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommand.cs
+new file mode 100644
+index 0000000..ee6abd9
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommand.cs
+@@ -0,0 +1,5 @@
++using MediatR;
++
++namespace NGO.PMS.Monitoring.Application.Commands.ResolveIncident;
++
++public sealed record ResolveIncidentCommand(Guid IncidentId, string? ResolutionNote = null) : IRequest;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommandHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommandHandler.cs
+new file mode 100644
+index 0000000..76bd4b5
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommandHandler.cs
+@@ -0,0 +1,38 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.SharedKernel.Domain;
++using NGO.PMS.SharedKernel.Exceptions;
++
++namespace NGO.PMS.Monitoring.Application.Commands.ResolveIncident;
++
++public sealed class ResolveIncidentCommandHandler : IRequestHandler<ResolveIncidentCommand>
++{
++    private readonly IMonitoringRepository _repository;
++    private readonly ICurrentUserService _currentUser;
++
++    public ResolveIncidentCommandHandler(
++        IMonitoringRepository repository,
++        ICurrentUserService currentUser)
++    {
++        _repository = repository;
++        _currentUser = currentUser;
++    }
++
++    public async Task Handle(ResolveIncidentCommand request, CancellationToken cancellationToken)
++    {
++        var incident = await _repository.GetIncidentByIdAsync(request.IncidentId, cancellationToken)
++            ?? throw new NotFoundException("Incident", request.IncidentId);
++
++        incident.Resolve();
++
++        if (!string.IsNullOrWhiteSpace(request.ResolutionNote))
++        {
++            var author = !string.IsNullOrWhiteSpace(_currentUser.FullName)
++                ? _currentUser.FullName
++                : _currentUser.Email;
++            incident.AddNote($"[Resolution] {request.ResolutionNote.Trim()}", author);
++        }
++
++        await _repository.SaveChangesAsync(cancellationToken);
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommandValidator.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommandValidator.cs
+new file mode 100644
+index 0000000..9905bab
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/ResolveIncident/ResolveIncidentCommandValidator.cs
+@@ -0,0 +1,14 @@
++using FluentValidation;
++
++namespace NGO.PMS.Monitoring.Application.Commands.ResolveIncident;
++
++public sealed class ResolveIncidentCommandValidator : AbstractValidator<ResolveIncidentCommand>
++{
++    public ResolveIncidentCommandValidator()
++    {
++        RuleFor(x => x.IncidentId).NotEmpty();
++        RuleFor(x => x.ResolutionNote)
++            .MaximumLength(2000)
++            .When(x => !string.IsNullOrEmpty(x.ResolutionNote));
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/StartInvestigation/StartInvestigationCommand.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/StartInvestigation/StartInvestigationCommand.cs
+new file mode 100644
+index 0000000..eff175e
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/StartInvestigation/StartInvestigationCommand.cs
+@@ -0,0 +1,5 @@
++using MediatR;
++
++namespace NGO.PMS.Monitoring.Application.Commands.StartInvestigation;
++
++public sealed record StartInvestigationCommand(Guid IncidentId) : IRequest;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/StartInvestigation/StartInvestigationCommandHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/StartInvestigation/StartInvestigationCommandHandler.cs
+new file mode 100644
+index 0000000..b092d38
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/StartInvestigation/StartInvestigationCommandHandler.cs
+@@ -0,0 +1,21 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.SharedKernel.Exceptions;
++
++namespace NGO.PMS.Monitoring.Application.Commands.StartInvestigation;
++
++public sealed class StartInvestigationCommandHandler : IRequestHandler<StartInvestigationCommand>
++{
++    private readonly IMonitoringRepository _repository;
++
++    public StartInvestigationCommandHandler(IMonitoringRepository repository) => _repository = repository;
++
++    public async Task Handle(StartInvestigationCommand request, CancellationToken cancellationToken)
++    {
++        var incident = await _repository.GetIncidentByIdAsync(request.IncidentId, cancellationToken)
++            ?? throw new NotFoundException("Incident", request.IncidentId);
++
++        incident.StartInvestigation();
++        await _repository.SaveChangesAsync(cancellationToken);
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/StartInvestigation/StartInvestigationCommandValidator.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/StartInvestigation/StartInvestigationCommandValidator.cs
+new file mode 100644
+index 0000000..daab1a7
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/StartInvestigation/StartInvestigationCommandValidator.cs
+@@ -0,0 +1,11 @@
++using FluentValidation;
++
++namespace NGO.PMS.Monitoring.Application.Commands.StartInvestigation;
++
++public sealed class StartInvestigationCommandValidator : AbstractValidator<StartInvestigationCommand>
++{
++    public StartInvestigationCommandValidator()
++    {
++        RuleFor(x => x.IncidentId).NotEmpty();
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/UpdateAlertThreshold/UpdateAlertThresholdCommand.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/UpdateAlertThreshold/UpdateAlertThresholdCommand.cs
+new file mode 100644
+index 0000000..0e0f7df
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/UpdateAlertThreshold/UpdateAlertThresholdCommand.cs
+@@ -0,0 +1,12 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++
++namespace NGO.PMS.Monitoring.Application.Commands.UpdateAlertThreshold;
++
++public sealed record UpdateAlertThresholdCommand(
++    Guid Id,
++    decimal WarningThreshold,
++    decimal CriticalThreshold,
++    int EvaluationWindowMinutes,
++    int ConsecutiveBreachesForIncident,
++    bool IsEnabled) : IRequest<AlertThresholdDto>;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/UpdateAlertThreshold/UpdateAlertThresholdCommandHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/UpdateAlertThreshold/UpdateAlertThresholdCommandHandler.cs
+new file mode 100644
+index 0000000..bdb0be3
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/UpdateAlertThreshold/UpdateAlertThresholdCommandHandler.cs
+@@ -0,0 +1,44 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.SharedKernel.Exceptions;
++
++namespace NGO.PMS.Monitoring.Application.Commands.UpdateAlertThreshold;
++
++public sealed class UpdateAlertThresholdCommandHandler
++    : IRequestHandler<UpdateAlertThresholdCommand, AlertThresholdDto>
++{
++    private readonly IMonitoringRepository _repository;
++
++    public UpdateAlertThresholdCommandHandler(IMonitoringRepository repository) => _repository = repository;
++
++    public async Task<AlertThresholdDto> Handle(
++        UpdateAlertThresholdCommand request,
++        CancellationToken cancellationToken)
++    {
++        var threshold = await _repository.GetAlertThresholdByIdAsync(request.Id, cancellationToken)
++            ?? throw new NotFoundException("AlertThreshold", request.Id);
++
++        threshold.Update(
++            request.WarningThreshold,
++            request.CriticalThreshold,
++            request.EvaluationWindowMinutes,
++            request.ConsecutiveBreachesForIncident,
++            request.IsEnabled);
++
++        await _repository.SaveChangesAsync(cancellationToken);
++
++        return new AlertThresholdDto
++        {
++            Id = threshold.Id,
++            MetricName = threshold.MetricName,
++            WarningThreshold = threshold.WarningThreshold,
++            CriticalThreshold = threshold.CriticalThreshold,
++            EvaluationWindowMinutes = threshold.EvaluationWindowMinutes,
++            ConsecutiveBreachesForIncident = threshold.ConsecutiveBreachesForIncident,
++            ConsecutiveBreachesCurrent = threshold.ConsecutiveBreachesCurrent,
++            IsEnabled = threshold.IsEnabled,
++            UpdatedAt = threshold.UpdatedAt
++        };
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/UpdateAlertThreshold/UpdateAlertThresholdCommandValidator.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/UpdateAlertThreshold/UpdateAlertThresholdCommandValidator.cs
+new file mode 100644
+index 0000000..c980148
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Commands/UpdateAlertThreshold/UpdateAlertThresholdCommandValidator.cs
+@@ -0,0 +1,18 @@
++using FluentValidation;
++
++namespace NGO.PMS.Monitoring.Application.Commands.UpdateAlertThreshold;
++
++public sealed class UpdateAlertThresholdCommandValidator : AbstractValidator<UpdateAlertThresholdCommand>
++{
++    public UpdateAlertThresholdCommandValidator()
++    {
++        RuleFor(x => x.Id).NotEmpty();
++        RuleFor(x => x.WarningThreshold).GreaterThan(0);
++        RuleFor(x => x.CriticalThreshold)
++            .GreaterThan(0)
++            .GreaterThan(x => x.WarningThreshold)
++            .WithMessage("CriticalThreshold must be greater than WarningThreshold.");
++        RuleFor(x => x.EvaluationWindowMinutes).GreaterThan(0);
++        RuleFor(x => x.ConsecutiveBreachesForIncident).GreaterThan(0);
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/AffectedTenantDto.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/AffectedTenantDto.cs
+new file mode 100644
+index 0000000..7df5fd5
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/AffectedTenantDto.cs
+@@ -0,0 +1,8 @@
++namespace NGO.PMS.Monitoring.Application.DTOs;
++
++public sealed class AffectedTenantDto
++{
++    public Guid TenantId { get; init; }
++    public string TenantName { get; init; } = string.Empty;
++    public int OccurrenceCount { get; init; }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/AlertThresholdDto.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/AlertThresholdDto.cs
+new file mode 100644
+index 0000000..0f53232
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/AlertThresholdDto.cs
+@@ -0,0 +1,14 @@
++namespace NGO.PMS.Monitoring.Application.DTOs;
++
++public sealed class AlertThresholdDto
++{
++    public Guid Id { get; init; }
++    public string MetricName { get; init; } = string.Empty;
++    public decimal WarningThreshold { get; init; }
++    public decimal CriticalThreshold { get; init; }
++    public int EvaluationWindowMinutes { get; init; }
++    public int ConsecutiveBreachesForIncident { get; init; }
++    public int ConsecutiveBreachesCurrent { get; init; }
++    public bool IsEnabled { get; init; }
++    public DateTimeOffset UpdatedAt { get; init; }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentDetailDto.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentDetailDto.cs
+new file mode 100644
+index 0000000..d2e9e5a
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentDetailDto.cs
+@@ -0,0 +1,21 @@
++namespace NGO.PMS.Monitoring.Application.DTOs;
++
++public sealed class IncidentDetailDto : IncidentSummaryDto
++{
++    public string? AffectedEndpoint { get; init; }
++    public string? PrimaryErrorCode { get; init; }
++    public string? PrimaryExceptionType { get; init; }
++    public string? ErrorDescription { get; init; }
++    public string? SuspectedRootCause { get; init; }
++    public string? EmergencyRecommendation { get; init; }
++    public string? PermanentRecommendation { get; init; }
++    public DateTimeOffset? ResolvedAt { get; init; }
++    public Guid? AssignedTo { get; init; }
++    public DateTimeOffset? AcknowledgedAt { get; init; }
++    public string Fingerprint { get; init; } = string.Empty;
++    public Guid? OrganizationId { get; init; }
++    public List<IncidentOccurrenceDto> Occurrences { get; init; } = [];
++    public List<IncidentNoteDto> Notes { get; init; } = [];
++    public List<AffectedTenantDto> AffectedTenants { get; init; } = [];
++    public string? StackTrace { get; init; }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentNoteDto.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentNoteDto.cs
+new file mode 100644
+index 0000000..54e4474
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentNoteDto.cs
+@@ -0,0 +1,9 @@
++namespace NGO.PMS.Monitoring.Application.DTOs;
++
++public sealed class IncidentNoteDto
++{
++    public Guid Id { get; init; }
++    public string Content { get; init; } = string.Empty;
++    public string CreatedBy { get; init; } = string.Empty;
++    public DateTimeOffset CreatedAt { get; init; }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentOccurrenceDto.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentOccurrenceDto.cs
+new file mode 100644
+index 0000000..4181160
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentOccurrenceDto.cs
+@@ -0,0 +1,11 @@
++namespace NGO.PMS.Monitoring.Application.DTOs;
++
++public sealed class IncidentOccurrenceDto
++{
++    public Guid Id { get; init; }
++    public Guid SystemEventId { get; init; }
++    public Guid? TenantId { get; init; }
++    public string? TenantName { get; init; }
++    public DateTimeOffset OccurredAt { get; init; }
++    public string TraceId { get; init; } = string.Empty;
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentSummaryDto.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentSummaryDto.cs
+new file mode 100644
+index 0000000..d6120d8
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/IncidentSummaryDto.cs
+@@ -0,0 +1,19 @@
++using NGO.PMS.Monitoring.Domain.Enums;
++
++namespace NGO.PMS.Monitoring.Application.DTOs;
++
++public class IncidentSummaryDto
++{
++    public Guid Id { get; init; }
++    public int IncidentNumber { get; init; }
++    public string Title { get; init; } = string.Empty;
++    public IncidentScope Scope { get; init; }
++    public IncidentSeverity Severity { get; init; }
++    public IncidentStatus Status { get; init; }
++    public string Category { get; init; } = string.Empty;
++    public string? AffectedModule { get; init; }
++    public int AffectedTenantCount { get; init; }
++    public int OccurrenceCount { get; init; }
++    public DateTimeOffset FirstOccurrenceAt { get; init; }
++    public DateTimeOffset LastOccurrenceAt { get; init; }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/PlatformHealthDashboardDto.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/PlatformHealthDashboardDto.cs
+new file mode 100644
+index 0000000..ab6615f
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/PlatformHealthDashboardDto.cs
+@@ -0,0 +1,10 @@
++namespace NGO.PMS.Monitoring.Application.DTOs;
++
++public sealed class PlatformHealthDashboardDto
++{
++    public SystemHealthSummaryDto HealthSummary { get; init; } = new();
++    public List<IncidentSummaryDto> RecentIncidents { get; init; } = [];
++    public List<IncidentSummaryDto> ActiveWarnings { get; init; } = [];
++    public List<TenantHealthDto> UnhealthyTenants { get; init; } = [];
++    public int TotalOpenIncidents { get; init; }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/TenantHealthDto.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/TenantHealthDto.cs
+new file mode 100644
+index 0000000..cd6ac60
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/DTOs/TenantHealthDto.cs
+@@ -0,0 +1,11 @@
++namespace NGO.PMS.Monitoring.Application.DTOs;
++
++public sealed class TenantHealthDto
++{
++    public Guid TenantId { get; init; }
++    public string TenantName { get; init; } = string.Empty;
++    public string Plan { get; init; } = string.Empty;
++    public string Status { get; init; } = "Healthy";
++    public int ActiveIncidentCount { get; init; }
++    public DateTimeOffset? LastActivityAt { get; init; }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetAlertThresholds/GetAlertThresholdsQuery.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetAlertThresholds/GetAlertThresholdsQuery.cs
+new file mode 100644
+index 0000000..b81e425
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetAlertThresholds/GetAlertThresholdsQuery.cs
+@@ -0,0 +1,6 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetAlertThresholds;
++
++public sealed record GetAlertThresholdsQuery : IRequest<List<AlertThresholdDto>>;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetAlertThresholds/GetAlertThresholdsQueryHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetAlertThresholds/GetAlertThresholdsQueryHandler.cs
+new file mode 100644
+index 0000000..ed5e193
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetAlertThresholds/GetAlertThresholdsQueryHandler.cs
+@@ -0,0 +1,32 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetAlertThresholds;
++
++public sealed class GetAlertThresholdsQueryHandler
++    : IRequestHandler<GetAlertThresholdsQuery, List<AlertThresholdDto>>
++{
++    private readonly IMonitoringRepository _repository;
++
++    public GetAlertThresholdsQueryHandler(IMonitoringRepository repository) => _repository = repository;
++
++    public async Task<List<AlertThresholdDto>> Handle(
++        GetAlertThresholdsQuery request,
++        CancellationToken cancellationToken)
++    {
++        var thresholds = await _repository.GetAlertThresholdsAsync(cancellationToken);
++        return thresholds.Select(t => new AlertThresholdDto
++        {
++            Id = t.Id,
++            MetricName = t.MetricName,
++            WarningThreshold = t.WarningThreshold,
++            CriticalThreshold = t.CriticalThreshold,
++            EvaluationWindowMinutes = t.EvaluationWindowMinutes,
++            ConsecutiveBreachesForIncident = t.ConsecutiveBreachesForIncident,
++            ConsecutiveBreachesCurrent = t.ConsecutiveBreachesCurrent,
++            IsEnabled = t.IsEnabled,
++            UpdatedAt = t.UpdatedAt
++        }).ToList();
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidentDetail/GetIncidentDetailQuery.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidentDetail/GetIncidentDetailQuery.cs
+new file mode 100644
+index 0000000..50d7c85
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidentDetail/GetIncidentDetailQuery.cs
+@@ -0,0 +1,6 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetIncidentDetail;
++
++public sealed record GetIncidentDetailQuery(Guid IncidentId) : IRequest<IncidentDetailDto>;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidentDetail/GetIncidentDetailQueryHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidentDetail/GetIncidentDetailQueryHandler.cs
+new file mode 100644
+index 0000000..a4e63bb
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidentDetail/GetIncidentDetailQueryHandler.cs
+@@ -0,0 +1,34 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.SharedKernel.Domain;
++using NGO.PMS.SharedKernel.Exceptions;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetIncidentDetail;
++
++public sealed class GetIncidentDetailQueryHandler
++    : IRequestHandler<GetIncidentDetailQuery, IncidentDetailDto>
++{
++    private readonly IMonitoringRepository _repository;
++    private readonly ICurrentUserService _currentUser;
++
++    public GetIncidentDetailQueryHandler(
++        IMonitoringRepository repository,
++        ICurrentUserService currentUser)
++    {
++        _repository = repository;
++        _currentUser = currentUser;
++    }
++
++    public async Task<IncidentDetailDto> Handle(
++        GetIncidentDetailQuery request,
++        CancellationToken cancellationToken)
++    {
++        var includeStackTrace = _currentUser.Roles.Any(r =>
++            string.Equals(r, "SuperAdmin", StringComparison.OrdinalIgnoreCase) ||
++            string.Equals(r, "PlatformAdmin", StringComparison.OrdinalIgnoreCase));
++
++        return await _repository.GetIncidentDetailAsync(request.IncidentId, includeStackTrace, cancellationToken)
++            ?? throw new NotFoundException("Incident", request.IncidentId);
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidents/GetIncidentsQuery.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidents/GetIncidentsQuery.cs
+new file mode 100644
+index 0000000..c3907f9
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidents/GetIncidentsQuery.cs
+@@ -0,0 +1,18 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Domain.Enums;
++using NGO.PMS.SharedKernel.Api;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetIncidents;
++
++public sealed record GetIncidentsQuery : PaginatedQuery, IRequest<PagedResponse<IncidentSummaryDto>>
++{
++    public IncidentScope? Scope { get; init; }
++    public IncidentSeverity[]? Severity { get; init; }
++    public IncidentStatus[]? Status { get; init; }
++    public string? Module { get; init; }
++    public Guid? TenantId { get; init; }
++    public DateTimeOffset? FromDate { get; init; }
++    public DateTimeOffset? ToDate { get; init; }
++    public string? SearchTerm { get; init; }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidents/GetIncidentsQueryHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidents/GetIncidentsQueryHandler.cs
+new file mode 100644
+index 0000000..49d1feb
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetIncidents/GetIncidentsQueryHandler.cs
+@@ -0,0 +1,40 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.SharedKernel.Api;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetIncidents;
++
++public sealed class GetIncidentsQueryHandler
++    : IRequestHandler<GetIncidentsQuery, PagedResponse<IncidentSummaryDto>>
++{
++    private readonly IMonitoringRepository _repository;
++
++    public GetIncidentsQueryHandler(IMonitoringRepository repository) => _repository = repository;
++
++    public async Task<PagedResponse<IncidentSummaryDto>> Handle(
++        GetIncidentsQuery request,
++        CancellationToken cancellationToken)
++    {
++        var search = !string.IsNullOrWhiteSpace(request.SearchTerm)
++            ? request.SearchTerm
++            : request.Search;
++
++        var filter = new IncidentQueryFilter(
++            Scope: request.Scope,
++            Severities: request.Severity,
++            Statuses: request.Status,
++            Module: request.Module,
++            TenantId: request.TenantId,
++            FromDate: request.FromDate,
++            ToDate: request.ToDate,
++            SearchTerm: search,
++            SortBy: request.SortBy,
++            IsDescending: string.IsNullOrWhiteSpace(request.SortBy) || request.IsDescending,
++            Skip: request.Skip,
++            Take: request.PageSize);
++
++        var (items, totalCount) = await _repository.GetIncidentsPagedAsync(filter, cancellationToken);
++        return PagedResponse<IncidentSummaryDto>.Ok(items, request.Page, request.PageSize, totalCount);
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetPlatformHealthDashboard/GetPlatformHealthDashboardQuery.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetPlatformHealthDashboard/GetPlatformHealthDashboardQuery.cs
+new file mode 100644
+index 0000000..c83f18d
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetPlatformHealthDashboard/GetPlatformHealthDashboardQuery.cs
+@@ -0,0 +1,6 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetPlatformHealthDashboard;
++
++public sealed record GetPlatformHealthDashboardQuery : IRequest<PlatformHealthDashboardDto>;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetPlatformHealthDashboard/GetPlatformHealthDashboardQueryHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetPlatformHealthDashboard/GetPlatformHealthDashboardQueryHandler.cs
+new file mode 100644
+index 0000000..c6d23e7
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetPlatformHealthDashboard/GetPlatformHealthDashboardQueryHandler.cs
+@@ -0,0 +1,44 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.Monitoring.Domain.Enums;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetPlatformHealthDashboard;
++
++public sealed class GetPlatformHealthDashboardQueryHandler
++    : IRequestHandler<GetPlatformHealthDashboardQuery, PlatformHealthDashboardDto>
++{
++    private readonly ISystemHealthAggregator _aggregator;
++    private readonly IMonitoringRepository _repository;
++
++    public GetPlatformHealthDashboardQueryHandler(
++        ISystemHealthAggregator aggregator,
++        IMonitoringRepository repository)
++    {
++        _aggregator = aggregator;
++        _repository = repository;
++    }
++
++    public async Task<PlatformHealthDashboardDto> Handle(
++        GetPlatformHealthDashboardQuery request,
++        CancellationToken cancellationToken)
++    {
++        var summary = await _aggregator.GetSummaryAsync(cancellationToken);
++        var recentIncidents = await _repository.GetRecentIncidentsAsync(5, null, cancellationToken);
++        var activeWarnings = await _repository.GetRecentIncidentsAsync(
++            5,
++            [IncidentSeverity.Medium, IncidentSeverity.Low],
++            cancellationToken);
++        var tenants = await _repository.GetTenantHealthAsync(cancellationToken);
++        var totalOpen = await _repository.GetOpenIncidentCountAsync(cancellationToken);
++
++        return new PlatformHealthDashboardDto
++        {
++            HealthSummary = summary,
++            RecentIncidents = recentIncidents,
++            ActiveWarnings = activeWarnings,
++            UnhealthyTenants = tenants.Where(t => t.Status != "Healthy").ToList(),
++            TotalOpenIncidents = totalOpen
++        };
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetSystemHealthSummary/GetSystemHealthSummaryQuery.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetSystemHealthSummary/GetSystemHealthSummaryQuery.cs
+new file mode 100644
+index 0000000..bf552b1
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetSystemHealthSummary/GetSystemHealthSummaryQuery.cs
+@@ -0,0 +1,6 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetSystemHealthSummary;
++
++public sealed record GetSystemHealthSummaryQuery : IRequest<SystemHealthSummaryDto>;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetSystemHealthSummary/GetSystemHealthSummaryQueryHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetSystemHealthSummary/GetSystemHealthSummaryQueryHandler.cs
+new file mode 100644
+index 0000000..ef9068c
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetSystemHealthSummary/GetSystemHealthSummaryQueryHandler.cs
+@@ -0,0 +1,18 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetSystemHealthSummary;
++
++public sealed class GetSystemHealthSummaryQueryHandler
++    : IRequestHandler<GetSystemHealthSummaryQuery, SystemHealthSummaryDto>
++{
++    private readonly ISystemHealthAggregator _aggregator;
++
++    public GetSystemHealthSummaryQueryHandler(ISystemHealthAggregator aggregator) => _aggregator = aggregator;
++
++    public Task<SystemHealthSummaryDto> Handle(
++        GetSystemHealthSummaryQuery request,
++        CancellationToken cancellationToken) =>
++        _aggregator.GetSummaryAsync(cancellationToken);
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetTenantHealth/GetTenantHealthQuery.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetTenantHealth/GetTenantHealthQuery.cs
+new file mode 100644
+index 0000000..0db8a46
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetTenantHealth/GetTenantHealthQuery.cs
+@@ -0,0 +1,6 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetTenantHealth;
++
++public sealed record GetTenantHealthQuery : IRequest<List<TenantHealthDto>>;
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetTenantHealth/GetTenantHealthQueryHandler.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetTenantHealth/GetTenantHealthQueryHandler.cs
+new file mode 100644
+index 0000000..f318337
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Queries/GetTenantHealth/GetTenantHealthQueryHandler.cs
+@@ -0,0 +1,18 @@
++using MediatR;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++
++namespace NGO.PMS.Monitoring.Application.Queries.GetTenantHealth;
++
++public sealed class GetTenantHealthQueryHandler
++    : IRequestHandler<GetTenantHealthQuery, List<TenantHealthDto>>
++{
++    private readonly IMonitoringRepository _repository;
++
++    public GetTenantHealthQueryHandler(IMonitoringRepository repository) => _repository = repository;
++
++    public Task<List<TenantHealthDto>> Handle(
++        GetTenantHealthQuery request,
++        CancellationToken cancellationToken) =>
++        _repository.GetTenantHealthAsync(cancellationToken);
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Services/IMonitoringRepository.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Services/IMonitoringRepository.cs
+new file mode 100644
+index 0000000..4f76a42
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Application/Services/IMonitoringRepository.cs
+@@ -0,0 +1,40 @@
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Domain.Entities;
++using NGO.PMS.Monitoring.Domain.Enums;
++
++namespace NGO.PMS.Monitoring.Application.Services;
++
++public sealed record IncidentQueryFilter(
++    IncidentScope? Scope,
++    IncidentSeverity[]? Severities,
++    IncidentStatus[]? Statuses,
++    string? Module,
++    Guid? TenantId,
++    DateTimeOffset? FromDate,
++    DateTimeOffset? ToDate,
++    string? SearchTerm,
++    string? SortBy,
++    bool IsDescending,
++    int Skip,
++    int Take);
++
++public interface IMonitoringRepository
++{
++    Task<Incident?> GetIncidentByIdAsync(Guid id, CancellationToken ct);
++    Task<(IReadOnlyList<IncidentSummaryDto> Items, int TotalCount)> GetIncidentsPagedAsync(
++        IncidentQueryFilter filter,
++        CancellationToken ct);
++    Task<IncidentDetailDto?> GetIncidentDetailAsync(
++        Guid id,
++        bool includeStackTrace,
++        CancellationToken ct);
++    Task<List<IncidentSummaryDto>> GetRecentIncidentsAsync(
++        int count,
++        IncidentSeverity[]? severities,
++        CancellationToken ct);
++    Task<int> GetOpenIncidentCountAsync(CancellationToken ct);
++    Task<List<TenantHealthDto>> GetTenantHealthAsync(CancellationToken ct);
++    Task<List<AlertThreshold>> GetAlertThresholdsAsync(CancellationToken ct);
++    Task<AlertThreshold?> GetAlertThresholdByIdAsync(Guid id, CancellationToken ct);
++    Task SaveChangesAsync(CancellationToken ct);
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs
+index c8aec85..6939c42 100644
+--- a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Extensions/MonitoringInfrastructureExtensions.cs
+@@ -39,6 +39,7 @@ public static class MonitoringInfrastructureExtensions
+ 
+         // Health aggregator
+         services.AddScoped<ISystemHealthAggregator, SystemHealthAggregator>();
++        services.AddScoped<IMonitoringRepository, MonitoringRepository>();
+ 
+         // Health checks (extend existing registration)
+         services.AddHealthChecks()
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/CorrelateEventsJob.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/CorrelateEventsJob.cs
+index 1bb49cb..d5cd4fb 100644
+--- a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/CorrelateEventsJob.cs
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/CorrelateEventsJob.cs
+@@ -57,7 +57,11 @@ public class CorrelateEventsJob
+                 var existingIncident = await db.Incidents
+                     .FirstOrDefaultAsync(i =>
+                         i.Fingerprint == group.Key &&
+-                        i.Status != IncidentStatus.Resolved, ct);
++                        i.Status != IncidentStatus.Resolved, ct)
++                    ?? await db.Incidents
++                        .Where(i => i.Fingerprint == group.Key && i.Status == IncidentStatus.Resolved)
++                        .OrderByDescending(i => i.LastOccurrenceAt)
++                        .FirstOrDefaultAsync(ct);
+ 
+                 if (existingIncident is null)
+                 {
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Services/MonitoringRepository.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Services/MonitoringRepository.cs
+new file mode 100644
+index 0000000..1ab9745
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Services/MonitoringRepository.cs
+@@ -0,0 +1,378 @@
++using Microsoft.EntityFrameworkCore;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.Monitoring.Domain.Entities;
++using NGO.PMS.Monitoring.Domain.Enums;
++using NGO.PMS.Monitoring.Infrastructure.Persistence;
++
++namespace NGO.PMS.Monitoring.Infrastructure.Services;
++
++public sealed class MonitoringRepository : IMonitoringRepository
++{
++    private readonly MonitoringDbContext _db;
++
++    public MonitoringRepository(MonitoringDbContext db) => _db = db;
++
++    public Task<Incident?> GetIncidentByIdAsync(Guid id, CancellationToken ct) =>
++        _db.Incidents
++            .Include(i => i.Notes)
++            .FirstOrDefaultAsync(i => i.Id == id, ct);
++
++    public async Task<(IReadOnlyList<IncidentSummaryDto> Items, int TotalCount)> GetIncidentsPagedAsync(
++        IncidentQueryFilter filter,
++        CancellationToken ct)
++    {
++        var query = _db.Incidents.AsNoTracking().AsQueryable();
++
++        if (filter.Scope.HasValue)
++            query = query.Where(i => i.Scope == filter.Scope.Value);
++
++        if (filter.Severities is { Length: > 0 })
++            query = query.Where(i => filter.Severities.Contains(i.Severity));
++
++        if (filter.Statuses is { Length: > 0 })
++            query = query.Where(i => filter.Statuses.Contains(i.Status));
++
++        if (!string.IsNullOrWhiteSpace(filter.Module))
++            query = query.Where(i => i.AffectedModule == filter.Module);
++
++        if (filter.TenantId.HasValue)
++        {
++            var tenantId = filter.TenantId.Value;
++            query = query.Where(i =>
++                i.OrganizationId == tenantId ||
++                i.Occurrences.Any(o => o.TenantId == tenantId));
++        }
++
++        if (filter.FromDate.HasValue)
++            query = query.Where(i => i.LastOccurrenceAt >= filter.FromDate.Value);
++
++        if (filter.ToDate.HasValue)
++            query = query.Where(i => i.FirstOccurrenceAt <= filter.ToDate.Value);
++
++        if (!string.IsNullOrWhiteSpace(filter.SearchTerm))
++        {
++            var term = filter.SearchTerm.Trim().ToLower();
++            query = query.Where(i =>
++                i.Title.ToLower().Contains(term) ||
++                (i.ErrorDescription != null && i.ErrorDescription.ToLower().Contains(term)) ||
++                (i.AffectedModule != null && i.AffectedModule.ToLower().Contains(term)));
++        }
++
++        var totalCount = await query.CountAsync(ct);
++
++        query = (filter.SortBy?.ToLowerInvariant(), filter.IsDescending) switch
++        {
++            ("incidentnumber", false) => query.OrderBy(i => i.IncidentNumber),
++            ("incidentnumber", true) => query.OrderByDescending(i => i.IncidentNumber),
++            ("title", false) => query.OrderBy(i => i.Title),
++            ("title", true) => query.OrderByDescending(i => i.Title),
++            ("severity", false) => query.OrderBy(i => i.Severity),
++            ("severity", true) => query.OrderByDescending(i => i.Severity),
++            ("status", false) => query.OrderBy(i => i.Status),
++            ("status", true) => query.OrderByDescending(i => i.Status),
++            ("scope", false) => query.OrderBy(i => i.Scope),
++            ("scope", true) => query.OrderByDescending(i => i.Scope),
++            ("occurrencecount", false) => query.OrderBy(i => i.OccurrenceCount),
++            ("occurrencecount", true) => query.OrderByDescending(i => i.OccurrenceCount),
++            ("firstoccurrenceat", false) => query.OrderBy(i => i.FirstOccurrenceAt),
++            ("firstoccurrenceat", true) => query.OrderByDescending(i => i.FirstOccurrenceAt),
++            ("lastoccurrenceat", false) => query.OrderBy(i => i.LastOccurrenceAt),
++            _ => query.OrderByDescending(i => i.LastOccurrenceAt)
++        };
++
++        var items = await query
++            .Skip(filter.Skip)
++            .Take(filter.Take)
++            .Select(i => new IncidentSummaryDto
++            {
++                Id = i.Id,
++                IncidentNumber = i.IncidentNumber,
++                Title = i.Title,
++                Scope = i.Scope,
++                Severity = i.Severity,
++                Status = i.Status,
++                Category = i.Category,
++                AffectedModule = i.AffectedModule,
++                AffectedTenantCount = i.AffectedTenantCount,
++                OccurrenceCount = i.OccurrenceCount,
++                FirstOccurrenceAt = i.FirstOccurrenceAt,
++                LastOccurrenceAt = i.LastOccurrenceAt
++            })
++            .ToListAsync(ct);
++
++        return (items, totalCount);
++    }
++
++    public async Task<IncidentDetailDto?> GetIncidentDetailAsync(
++        Guid id,
++        bool includeStackTrace,
++        CancellationToken ct)
++    {
++        var incident = await _db.Incidents
++            .AsNoTracking()
++            .Include(i => i.Occurrences)
++            .Include(i => i.Notes)
++            .FirstOrDefaultAsync(i => i.Id == id, ct);
++
++        if (incident is null)
++            return null;
++
++        var orderedOccurrences = incident.Occurrences
++            .OrderByDescending(o => o.OccurredAt)
++            .Take(100)
++            .ToList();
++
++        var eventIds = orderedOccurrences.Select(o => o.SystemEventId).Distinct().ToList();
++        var eventsMap = eventIds.Count == 0
++            ? new Dictionary<Guid, (string TraceId, string? StackTrace)>()
++            : await _db.SystemEvents
++                .AsNoTracking()
++                .Where(e => eventIds.Contains(e.Id))
++                .Select(e => new { e.Id, e.TraceId, e.StackTrace })
++                .ToDictionaryAsync(e => e.Id, e => (e.TraceId, e.StackTrace), ct);
++
++        var tenantNames = await GetTenantLookupAsync(ct);
++
++        string? stackTrace = null;
++        if (includeStackTrace)
++        {
++            stackTrace = orderedOccurrences
++                .Select(o => eventsMap.TryGetValue(o.SystemEventId, out var ev) ? ev.StackTrace : null)
++                .FirstOrDefault(st => !string.IsNullOrEmpty(st));
++        }
++
++        var affectedTenants = incident.Occurrences
++            .Where(o => o.TenantId.HasValue)
++            .GroupBy(o => o.TenantId!.Value)
++            .Select(g => new AffectedTenantDto
++            {
++                TenantId = g.Key,
++                TenantName = tenantNames.TryGetValue(g.Key, out var info)
++                    ? info.Name
++                    : g.Key.ToString()[..8],
++                OccurrenceCount = g.Count()
++            })
++            .OrderByDescending(t => t.OccurrenceCount)
++            .ToList();
++
++        return new IncidentDetailDto
++        {
++            Id = incident.Id,
++            IncidentNumber = incident.IncidentNumber,
++            Title = incident.Title,
++            Scope = incident.Scope,
++            Severity = incident.Severity,
++            Status = incident.Status,
++            Category = incident.Category,
++            AffectedModule = incident.AffectedModule,
++            AffectedEndpoint = incident.AffectedEndpoint,
++            PrimaryErrorCode = incident.PrimaryErrorCode,
++            PrimaryExceptionType = incident.PrimaryExceptionType,
++            ErrorDescription = incident.ErrorDescription,
++            SuspectedRootCause = incident.SuspectedRootCause,
++            EmergencyRecommendation = incident.EmergencyRecommendation,
++            PermanentRecommendation = incident.PermanentRecommendation,
++            FirstOccurrenceAt = incident.FirstOccurrenceAt,
++            LastOccurrenceAt = incident.LastOccurrenceAt,
++            ResolvedAt = incident.ResolvedAt,
++            OccurrenceCount = incident.OccurrenceCount,
++            AffectedTenantCount = incident.AffectedTenantCount,
++            AssignedTo = incident.AssignedTo,
++            AcknowledgedAt = incident.AcknowledgedAt,
++            Fingerprint = incident.Fingerprint,
++            OrganizationId = incident.OrganizationId,
++            StackTrace = stackTrace,
++            Occurrences = orderedOccurrences.Select(o => new IncidentOccurrenceDto
++            {
++                Id = o.Id,
++                SystemEventId = o.SystemEventId,
++                TenantId = o.TenantId,
++                TenantName = o.TenantId.HasValue && tenantNames.TryGetValue(o.TenantId.Value, out var tInfo)
++                    ? tInfo.Name
++                    : null,
++                OccurredAt = o.OccurredAt,
++                TraceId = eventsMap.TryGetValue(o.SystemEventId, out var ev) ? ev.TraceId : string.Empty
++            }).ToList(),
++            Notes = incident.Notes
++                .OrderByDescending(n => n.CreatedAt)
++                .Select(n => new IncidentNoteDto
++                {
++                    Id = n.Id,
++                    Content = n.Content,
++                    CreatedBy = n.CreatedBy,
++                    CreatedAt = n.CreatedAt
++                }).ToList(),
++            AffectedTenants = affectedTenants
++        };
++    }
++
++    public Task<List<IncidentSummaryDto>> GetRecentIncidentsAsync(
++        int count,
++        IncidentSeverity[]? severities,
++        CancellationToken ct)
++    {
++        var query = _db.Incidents
++            .AsNoTracking()
++            .Where(i => i.Status != IncidentStatus.Resolved);
++
++        if (severities is { Length: > 0 })
++            query = query.Where(i => severities.Contains(i.Severity));
++
++        return query
++            .OrderByDescending(i => i.LastOccurrenceAt)
++            .Take(count)
++            .Select(i => new IncidentSummaryDto
++            {
++                Id = i.Id,
++                IncidentNumber = i.IncidentNumber,
++                Title = i.Title,
++                Scope = i.Scope,
++                Severity = i.Severity,
++                Status = i.Status,
++                Category = i.Category,
++                AffectedModule = i.AffectedModule,
++                AffectedTenantCount = i.AffectedTenantCount,
++                OccurrenceCount = i.OccurrenceCount,
++                FirstOccurrenceAt = i.FirstOccurrenceAt,
++                LastOccurrenceAt = i.LastOccurrenceAt
++            })
++            .ToListAsync(ct);
++    }
++
++    public Task<int> GetOpenIncidentCountAsync(CancellationToken ct) =>
++        _db.Incidents.AsNoTracking().CountAsync(i => i.Status != IncidentStatus.Resolved, ct);
++
++    public async Task<List<TenantHealthDto>> GetTenantHealthAsync(CancellationToken ct)
++    {
++        var tenants = await GetTenantLookupAsync(ct);
++
++        var openIncidentRows = await _db.Incidents
++            .AsNoTracking()
++            .Where(i => i.Status != IncidentStatus.Resolved)
++            .SelectMany(
++                i => i.Occurrences.Where(o => o.TenantId.HasValue).Select(o => o.TenantId!.Value).Distinct(),
++                (incident, tenantId) => new
++                {
++                    TenantId = tenantId,
++                    incident.Severity,
++                    incident.LastOccurrenceAt
++                })
++            .ToListAsync(ct);
++
++        var byTenant = openIncidentRows
++            .GroupBy(r => r.TenantId)
++            .ToDictionary(
++                g => g.Key,
++                g => (
++                    Count: g.Count(),
++                    WorstSeverity: g.Min(x => x.Severity),
++                    LastActivity: (DateTimeOffset?)g.Max(x => x.LastOccurrenceAt)
++                ));
++
++        var results = new List<TenantHealthDto>();
++        foreach (var (tenantId, info) in tenants)
++        {
++            if (byTenant.TryGetValue(tenantId, out var stats))
++            {
++                var status = stats.WorstSeverity switch
++                {
++                    IncidentSeverity.Critical => "Critical",
++                    IncidentSeverity.High => "Incident",
++                    IncidentSeverity.Medium or IncidentSeverity.Low => "Warning",
++                    _ => "Healthy"
++                };
++
++                results.Add(new TenantHealthDto
++                {
++                    TenantId = tenantId,
++                    TenantName = info.Name,
++                    Plan = info.Plan,
++                    Status = status,
++                    ActiveIncidentCount = stats.Count,
++                    LastActivityAt = stats.LastActivity
++                });
++            }
++            else
++            {
++                results.Add(new TenantHealthDto
++                {
++                    TenantId = tenantId,
++                    TenantName = info.Name,
++                    Plan = info.Plan,
++                    Status = "Healthy",
++                    ActiveIncidentCount = 0,
++                    LastActivityAt = null
++                });
++            }
++        }
++
++        // Also include any tenant IDs seen in incidents that weren't in platform.tenants
++        foreach (var (tenantId, stats) in byTenant)
++        {
++            if (tenants.ContainsKey(tenantId)) continue;
++
++            var status = stats.WorstSeverity switch
++            {
++                IncidentSeverity.Critical => "Critical",
++                IncidentSeverity.High => "Incident",
++                IncidentSeverity.Medium or IncidentSeverity.Low => "Warning",
++                _ => "Healthy"
++            };
++
++            results.Add(new TenantHealthDto
++            {
++                TenantId = tenantId,
++                TenantName = tenantId.ToString()[..8],
++                Plan = "Standard",
++                Status = status,
++                ActiveIncidentCount = stats.Count,
++                LastActivityAt = stats.LastActivity
++            });
++        }
++
++        return results
++            .OrderByDescending(t => t.Status switch
++            {
++                "Critical" => 3,
++                "Incident" => 2,
++                "Warning" => 1,
++                _ => 0
++            })
++            .ThenByDescending(t => t.ActiveIncidentCount)
++            .ThenBy(t => t.TenantName)
++            .ToList();
++    }
++
++    public Task<List<AlertThreshold>> GetAlertThresholdsAsync(CancellationToken ct) =>
++        _db.AlertThresholds.AsNoTracking().OrderBy(t => t.MetricName).ToListAsync(ct);
++
++    public Task<AlertThreshold?> GetAlertThresholdByIdAsync(Guid id, CancellationToken ct) =>
++        _db.AlertThresholds.FirstOrDefaultAsync(t => t.Id == id, ct);
++
++    public Task SaveChangesAsync(CancellationToken ct) => _db.SaveChangesAsync(ct);
++
++    private async Task<Dictionary<Guid, (string Name, string Plan)>> GetTenantLookupAsync(CancellationToken ct)
++    {
++        try
++        {
++            var rows = await _db.Database
++                .SqlQuery<TenantRow>(
++                    $"SELECT id AS "Id", name AS "Name", COALESCE(subscription_tier, 'Standard') AS "Plan" FROM platform.tenants WHERE status = 'Active'")
++                .ToListAsync(ct);
++
++            return rows.ToDictionary(r => r.Id, r => (r.Name, r.Plan));
++        }
++        catch
++        {
++            return new Dictionary<Guid, (string Name, string Plan)>();
++        }
++    }
++
++    private sealed class TenantRow
++    {
++        public Guid Id { get; init; }
++        public string Name { get; init; } = string.Empty;
++        public string Plan { get; init; } = "Standard";
++    }
++}

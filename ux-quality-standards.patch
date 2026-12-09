@@ -1,0 +1,852 @@
+diff --git a/client/apps/platform-console/src/app/pages/notification-defaults/notification-defaults.component.ts b/client/apps/platform-console/src/app/pages/notification-defaults/notification-defaults.component.ts
+index 63e91ef..8a6aae0 100644
+--- a/client/apps/platform-console/src/app/pages/notification-defaults/notification-defaults.component.ts
++++ b/client/apps/platform-console/src/app/pages/notification-defaults/notification-defaults.component.ts
+@@ -7,6 +7,8 @@ import { MatIconModule } from '@angular/material/icon';
+ import { MatFormFieldModule } from '@angular/material/form-field';
+ import { MatInputModule } from '@angular/material/input';
+ import { MatSelectModule } from '@angular/material/select';
++import { MatDialog, MatDialogModule } from '@angular/material/dialog';
++import { ActionDialogComponent } from '../../shared/action-dialog.component';
+ import { NotificationService } from '@ethelpms/shared/ui';
+ import { NotificationProvidersService, ProviderSummaryDto } from '../../services/notification-providers.service';
+ 
+@@ -23,6 +25,7 @@ import { NotificationProvidersService, ProviderSummaryDto } from '../../services
+     MatFormFieldModule,
+     MatInputModule,
+     MatSelectModule,
++    MatDialogModule,
+   ],
+   template: `
+     <div class="notif-defaults-page">
+@@ -197,6 +200,7 @@ import { NotificationProvidersService, ProviderSummaryDto } from '../../services
+ export default class SystemNotificationDefaultsComponent implements OnInit {
+   private readonly svc = inject(NotificationProvidersService);
+   private readonly notification = inject(NotificationService);
++  private readonly dialog = inject(MatDialog);
+ 
+   readonly busy = signal(false);
+   readonly emailSummary = signal<ProviderSummaryDto | null>(null);
+@@ -268,17 +272,28 @@ export default class SystemNotificationDefaultsComponent implements OnInit {
+   }
+ 
+   testEmail(): void {
+-    const recipient = window.prompt('Enter recipient email address for live test:');
+-    if (!recipient?.trim()) return;
+-    this.busy.set(true);
+-    this.svc.testSystemProvider('Email', recipient.trim()).subscribe({
+-      next: (r) => {
+-        this.busy.set(false);
+-        if (r.success) this.notification.success(`Test email sent! ID: ${r.providerMessageId ?? 'OK'}`);
+-        else this.notification.error(`Test email failed: ${r.errorMessage ?? r.errorCode}`);
+-        this.load();
++    this.dialog.open(ActionDialogComponent, {
++      width: '440px',
++      data: {
++        title: 'Send Test Email',
++        message: 'Send a live test email using the saved System Default Email provider.',
++        inputLabel: 'Recipient Email Address',
++        inputPlaceholder: 'you@ethelpms.org',
++        required: true,
++        confirmLabel: 'Send Test Email',
+       },
+-      error: () => this.busy.set(false),
++    }).afterClosed().subscribe((recipient) => {
++      if (typeof recipient !== 'string' || !recipient) return;
++      this.busy.set(true);
++      this.svc.testSystemProvider('Email', recipient).subscribe({
++        next: (r) => {
++          this.busy.set(false);
++          if (r.success) this.notification.success(`Test email sent! ID: ${r.providerMessageId ?? 'OK'}`);
++          else this.notification.error(`Test email failed: ${r.errorMessage ?? r.errorCode}`);
++          this.load();
++        },
++        error: () => this.busy.set(false),
++      });
+     });
+   }
+ 
+@@ -307,17 +322,28 @@ export default class SystemNotificationDefaultsComponent implements OnInit {
+   }
+ 
+   testSms(): void {
+-    const recipient = window.prompt('Enter Ethiopian (+2519... / 09...) or international phone for live SMS test:');
+-    if (!recipient?.trim()) return;
+-    this.busy.set(true);
+-    this.svc.testSystemProvider('Sms', recipient.trim()).subscribe({
+-      next: (r) => {
+-        this.busy.set(false);
+-        if (r.success) this.notification.success(`Test SMS sent (${r.smsSegments} segment(s))!`);
+-        else this.notification.error(`Test SMS failed: ${r.errorMessage ?? r.errorCode}`);
+-        this.load();
++    this.dialog.open(ActionDialogComponent, {
++      width: '440px',
++      data: {
++        title: 'Send Test SMS',
++        message: 'Enter an Ethiopian (+2519... / 09...) or international phone number.',
++        inputLabel: 'Recipient Phone Number',
++        inputPlaceholder: '+251911000000',
++        required: true,
++        confirmLabel: 'Send Test SMS',
+       },
+-      error: () => this.busy.set(false),
++    }).afterClosed().subscribe((recipient) => {
++      if (typeof recipient !== 'string' || !recipient) return;
++      this.busy.set(true);
++      this.svc.testSystemProvider('Sms', recipient).subscribe({
++        next: (r) => {
++          this.busy.set(false);
++          if (r.success) this.notification.success(`Test SMS sent (${r.smsSegments} segment(s))!`);
++          else this.notification.error(`Test SMS failed: ${r.errorMessage ?? r.errorCode}`);
++          this.load();
++        },
++        error: () => this.busy.set(false),
++      });
+     });
+   }
+ }
+diff --git a/client/apps/platform-console/src/app/pages/operations/operations.component.ts b/client/apps/platform-console/src/app/pages/operations/operations.component.ts
+index 3dedd81..d155f29 100644
+--- a/client/apps/platform-console/src/app/pages/operations/operations.component.ts
++++ b/client/apps/platform-console/src/app/pages/operations/operations.component.ts
+@@ -9,6 +9,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
+ import { MatInputModule } from '@angular/material/input';
+ import { MatSelectModule } from '@angular/material/select';
+ import { MatTabsModule } from '@angular/material/tabs';
++import { MatDialog, MatDialogModule } from '@angular/material/dialog';
++import { ActionDialogComponent } from '../../shared/action-dialog.component';
+ import { NotificationService } from '@ethelpms/shared/ui';
+ import { PlatformControlService } from '../../services/platform-control.service';
+ import { AnnouncementDto, FeatureFlagDto, ModuleCatalogItemDto } from '../../models/tenant.model';
+@@ -28,6 +30,7 @@ import { AnnouncementDto, FeatureFlagDto, ModuleCatalogItemDto } from '../../mod
+     MatInputModule,
+     MatSelectModule,
+     MatTabsModule,
++    MatDialogModule,
+   ],
+   template: `
+     <div class="ops-page">
+@@ -192,6 +195,7 @@ import { AnnouncementDto, FeatureFlagDto, ModuleCatalogItemDto } from '../../mod
+ export default class OperationsComponent implements OnInit {
+   private readonly control = inject(PlatformControlService);
+   private readonly notification = inject(NotificationService);
++  private readonly dialog = inject(MatDialog);
+ 
+   readonly maintenanceMode = signal(false);
+   readonly moduleCatalog = signal<ModuleCatalogItemDto[]>([]);
+@@ -216,10 +220,25 @@ export default class OperationsComponent implements OnInit {
+   }
+ 
+   toggleMaintenance(enabled: boolean): void {
+-    if (enabled && !window.confirm('Enable Global Maintenance Mode? All non-SuperAdmin users will receive HTTP 503.')) {
+-      this.maintenanceMode.set(false);
++    if (enabled) {
++      this.dialog.open(ActionDialogComponent, {
++        width: '440px',
++        data: {
++          title: 'Enable Global Maintenance Mode',
++          message: 'All non-SuperAdmin API requests will immediately receive HTTP 503 Maintenance Mode.',
++          confirmLabel: 'Enable Maintenance',
++          confirmColor: 'warn',
++        },
++      }).afterClosed().subscribe((ok) => {
++        if (!ok) { this.maintenanceMode.set(false); return; }
++        this.applyMaintenance(true);
++      });
+       return;
+     }
++    this.applyMaintenance(false);
++  }
++
++  private applyMaintenance(enabled: boolean): void {
+     this.control.setMaintenanceMode(enabled).subscribe({
+       next: (r) => {
+         this.maintenanceMode.set(r.enabled);
+@@ -229,11 +248,30 @@ export default class OperationsComponent implements OnInit {
+   }
+ 
+   toggleGlobalModule(m: ModuleCatalogItemDto, globallyEnabled: boolean): void {
+-    let msg: string | null = null;
+     if (!globallyEnabled) {
+-      msg = window.prompt(`Optional maintenance message for ${m.displayName}:`) ?? null;
++      this.dialog.open(ActionDialogComponent, {
++        width: '460px',
++        data: {
++          title: `Disable ${m.displayName} Globally`,
++          message: 'Enter an optional maintenance notice shown to tenants while this module is disabled.',
++          inputLabel: 'Maintenance Message (optional)',
++          confirmLabel: 'Disable Module',
++          confirmColor: 'warn',
++        },
++      }).afterClosed().subscribe((msg) => {
++        if (msg === null) {
++          this.control.listModuleCatalog().subscribe((list) => this.moduleCatalog.set(list ?? []));
++          return;
++        }
++        this.applyModuleToggle(m, false, typeof msg === 'string' && msg ? msg : null);
++      });
++      return;
+     }
+-    this.control.updateModuleCatalog(m.moduleName, { globallyEnabled, maintenanceMessage: msg }).subscribe({
++    this.applyModuleToggle(m, true, null);
++  }
++
++  private applyModuleToggle(m: ModuleCatalogItemDto, globallyEnabled: boolean, maintenanceMessage: string | null): void {
++    this.control.updateModuleCatalog(m.moduleName, { globallyEnabled, maintenanceMessage }).subscribe({
+       next: () => {
+         this.notification.success(`${m.displayName} ${globallyEnabled ? 'enabled' : 'kill-switched'} globally.`);
+         this.control.listModuleCatalog().subscribe((list) => this.moduleCatalog.set(list ?? []));
+diff --git a/client/apps/platform-console/src/app/pages/package-list/package-list.component.ts b/client/apps/platform-console/src/app/pages/package-list/package-list.component.ts
+index ebe58c8..1775893 100644
+--- a/client/apps/platform-console/src/app/pages/package-list/package-list.component.ts
++++ b/client/apps/platform-console/src/app/pages/package-list/package-list.component.ts
+@@ -8,6 +8,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
+ import { MatInputModule } from '@angular/material/input';
+ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
++import { MatDialog, MatDialogModule } from '@angular/material/dialog';
++import { ActionDialogComponent } from '../../shared/action-dialog.component';
+ import { NotificationService } from '@ethelpms/shared/ui';
+ import { PlatformControlService } from '../../services/platform-control.service';
+ import { SubscriptionPackageDto } from '../../models/tenant.model';
+@@ -28,6 +30,7 @@ import { SubscriptionPackageDto } from '../../models/tenant.model';
+     MatInputModule,
+     MatSlideToggleModule,
+     MatProgressSpinnerModule,
++    MatDialogModule,
+   ],
+   template: `
+     <div class="package-page">
+@@ -191,6 +194,7 @@ export default class PackageListComponent implements OnInit {
+   private readonly control = inject(PlatformControlService);
+   private readonly fb = inject(FormBuilder);
+   private readonly notification = inject(NotificationService);
++  private readonly dialog = inject(MatDialog);
+ 
+   readonly packages = signal<SubscriptionPackageDto[]>([]);
+   readonly loading = signal(false);
+@@ -337,9 +341,18 @@ export default class PackageListComponent implements OnInit {
+   }
+ 
+   syncPkg(p: SubscriptionPackageDto): void {
+-    if (!window.confirm(`Propagate quotas & module bundle from "${p.name}" to all active tenants on this plan?`)) return;
+-    this.control.syncPackageToTenants(p.id, false).subscribe({
+-      next: (r) => this.notification.success(`Synced ${r.syncedTenants} tenants.`),
++    this.dialog.open(ActionDialogComponent, {
++      width: '440px',
++      data: {
++        title: 'Sync Package to Tenants',
++        message: `Propagate quotas and module bundle from "${p.name}" to all active tenants on this plan?`,
++        confirmLabel: 'Sync Tenants',
++      },
++    }).afterClosed().subscribe((ok) => {
++      if (!ok) return;
++      this.control.syncPackageToTenants(p.id, false).subscribe({
++        next: (r) => this.notification.success(`Synced ${r.syncedTenants} tenants.`),
++      });
+     });
+   }
+ }
+diff --git a/client/apps/platform-console/src/app/pages/tenant-detail/tenant-notifications-panel.component.ts b/client/apps/platform-console/src/app/pages/tenant-detail/tenant-notifications-panel.component.ts
+index 44569d9..7459eab 100644
+--- a/client/apps/platform-console/src/app/pages/tenant-detail/tenant-notifications-panel.component.ts
++++ b/client/apps/platform-console/src/app/pages/tenant-detail/tenant-notifications-panel.component.ts
+@@ -8,6 +8,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
+ import { MatInputModule } from '@angular/material/input';
+ import { MatSelectModule } from '@angular/material/select';
+ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
++import { MatDialog, MatDialogModule } from '@angular/material/dialog';
++import { ActionDialogComponent } from '../../shared/action-dialog.component';
+ import { NotificationService } from '@ethelpms/shared/ui';
+ import {
+   NotificationProvidersService,
+@@ -29,6 +31,7 @@ import {
+     MatInputModule,
+     MatSelectModule,
+     MatSlideToggleModule,
++    MatDialogModule,
+   ],
+   template: `
+     <div class="tenant-notif-panel">
+@@ -198,6 +201,7 @@ export class TenantNotificationsPanelComponent implements OnInit {
+   readonly tenantId = input.required<string>();
+   private readonly svc = inject(NotificationProvidersService);
+   private readonly notification = inject(NotificationService);
++  private readonly dialog = inject(MatDialog);
+ 
+   readonly busy = signal(false);
+   readonly setup = signal<TenantNotificationSetupResponse | null>(null);
+@@ -273,17 +277,27 @@ export class TenantNotificationsPanelComponent implements OnInit {
+   }
+ 
+   testProvider(channel: 'Email' | 'Sms'): void {
+-    const recipient = window.prompt(channel === 'Email' ? 'Test recipient email:' : 'Test phone (+2519... / 09...):');
+-    if (!recipient?.trim()) return;
+-    this.busy.set(true);
+-    this.svc.testTenantProvider(this.tenantId(), channel, recipient.trim()).subscribe({
+-      next: (r) => {
+-        this.busy.set(false);
+-        if (r.success) this.notification.success(`Tenant ${channel} test succeeded!`);
+-        else this.notification.error(`Tenant ${channel} test failed: ${r.errorMessage ?? r.errorCode}`);
+-        this.load();
++    this.dialog.open(ActionDialogComponent, {
++      width: '440px',
++      data: {
++        title: `Test Tenant ${channel} Provider`,
++        message: `Send a live test ${channel} using this tenant's encrypted credentials.`,
++        inputLabel: channel === 'Email' ? 'Recipient Email' : 'Phone (+2519... / 09...)',
++        required: true,
++        confirmLabel: 'Send Test',
+       },
+-      error: () => this.busy.set(false),
++    }).afterClosed().subscribe((recipient) => {
++      if (typeof recipient !== 'string' || !recipient) return;
++      this.busy.set(true);
++      this.svc.testTenantProvider(this.tenantId(), channel, recipient).subscribe({
++        next: (r) => {
++          this.busy.set(false);
++          if (r.success) this.notification.success(`Tenant ${channel} test succeeded!`);
++          else this.notification.error(`Tenant ${channel} test failed: ${r.errorMessage ?? r.errorCode}`);
++          this.load();
++        },
++        error: () => this.busy.set(false),
++      });
+     });
+   }
+ }
+diff --git a/client/apps/platform-console/src/app/shared/action-dialog.component.ts b/client/apps/platform-console/src/app/shared/action-dialog.component.ts
+new file mode 100644
+index 0000000..f499ee8
+--- /dev/null
++++ b/client/apps/platform-console/src/app/shared/action-dialog.component.ts
+@@ -0,0 +1,63 @@
++import { Component, Inject, inject } from '@angular/core';
++import { CommonModule } from '@angular/common';
++import { FormsModule } from '@angular/forms';
++import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
++import { MatButtonModule } from '@angular/material/button';
++import { MatFormFieldModule } from '@angular/material/form-field';
++import { MatInputModule } from '@angular/material/input';
++
++export interface ActionDialogData {
++  title: string;
++  message: string;
++  confirmLabel?: string;
++  confirmColor?: 'primary' | 'warn' | 'accent';
++  inputLabel?: string;
++  inputPlaceholder?: string;
++  initialValue?: string;
++  required?: boolean;
++  minLength?: number;
++}
++
++@Component({
++  selector: 'admin-action-dialog',
++  standalone: true,
++  imports: [CommonModule, FormsModule, MatDialogModule, MatButtonModule, MatFormFieldModule, MatInputModule],
++  template: `
++    <h2 mat-dialog-title>{{ data.title }}</h2>
++    <mat-dialog-content>
++      <p style="margin:0 0 14px;opacity:0.8">{{ data.message }}</p>
++      @if (data.inputLabel) {
++        <mat-form-field appearance="outline" style="width:100%">
++          <mat-label>{{ data.inputLabel }}</mat-label>
++          <input matInput [(ngModel)]="value" [placeholder]="data.inputPlaceholder || ''" (keyup.enter)="canConfirm() && submit()" />
++        </mat-form-field>
++      }
++    </mat-dialog-content>
++    <mat-dialog-actions align="end">
++      <button mat-stroked-button (click)="dialogRef.close(null)">Cancel</button>
++      <button mat-flat-button [color]="data.confirmColor || 'primary'" [disabled]="!canConfirm()" (click)="submit()">
++        {{ data.confirmLabel || 'Confirm' }}
++      </button>
++    </mat-dialog-actions>
++  `,
++})
++export class ActionDialogComponent {
++  readonly dialogRef = inject(MatDialogRef<ActionDialogComponent>);
++  value = '';
++
++  constructor(@Inject(MAT_DIALOG_DATA) public readonly data: ActionDialogData) {
++    this.value = data.initialValue ?? '';
++  }
++
++  canConfirm(): boolean {
++    if (!this.data.inputLabel) return true;
++    const trimmed = this.value.trim();
++    if (this.data.required && trimmed.length === 0) return false;
++    if (this.data.minLength && trimmed.length < this.data.minLength) return false;
++    return true;
++  }
++
++  submit(): void {
++    this.dialogRef.close(this.data.inputLabel ? this.value.trim() : true);
++  }
++}
+diff --git a/client/apps/web/src/app/layouts/main-layout/main-layout.component.ts b/client/apps/web/src/app/layouts/main-layout/main-layout.component.ts
+index d9b1978..5285217 100644
+--- a/client/apps/web/src/app/layouts/main-layout/main-layout.component.ts
++++ b/client/apps/web/src/app/layouts/main-layout/main-layout.component.ts
+@@ -6,6 +6,7 @@ import {
+   inject,
+   signal,
+   computed,
++  HostListener,
+ } from '@angular/core';
+ import { RouterOutlet, RouterLink, RouterLinkActive, Router, NavigationEnd } from '@angular/router';
+ import { CommonModule } from '@angular/common';
+@@ -18,6 +19,7 @@ import { MatButtonModule } from '@angular/material/button';
+ import { MatProgressBarModule } from '@angular/material/progress-bar';
+ import { MatTooltipModule } from '@angular/material/tooltip';
+ import { MatDividerModule } from '@angular/material/divider';
++import { FormsModule } from '@angular/forms';
+ import { Subscription, filter, interval, startWith } from 'rxjs';
+ 
+ import {
+@@ -38,13 +40,23 @@ import {
+ import { NotificationService } from '@ethelpms/modules/notifications';
+ import { environment } from '../../../environments/environment';
+ 
++type NavGroupKey = 'core' | 'programs' | 'finance' | 'operations' | 'analytics';
++
+ interface NavItem {
+   path: string;
+   labelKey: string;
++  fallbackLabel: string;
+   icon: string;
++  group: NavGroupKey;
+   permission?: string;
+ }
+ 
++interface NavGroup {
++  key: NavGroupKey;
++  label: string;
++  items: NavItem[];
++}
++
+ @Component({
+   selector: 'app-main-layout',
+   standalone: true,
+@@ -62,6 +74,7 @@ interface NavItem {
+     MatProgressBarModule,
+     MatTooltipModule,
+     MatDividerModule,
++    FormsModule,
+     BreadcrumbNavComponent,
+     LanguageToggleComponent,
+     ThemeToggleComponent,
+@@ -100,23 +113,68 @@ interface NavItem {
+         </div>
+ 
+         <nav class="main-layout__nav">
+-          @for (item of visibleNavItems(); track item.path) {
+-            <a
+-              class="main-layout__nav-item"
+-              [routerLink]="item.path"
+-              routerLinkActive="main-layout__nav-item--active"
+-              [matTooltip]="sidebarCollapsed() ? (item.labelKey | translate) : ''"
+-              matTooltipPosition="right"
+-            >
+-              <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon>
+-              @if (!sidebarCollapsed()) {
+-                <span class="main-layout__nav-label">{{ item.labelKey | translate }}</span>
++          @for (grp of groupedNavItems(); track grp.key) {
++            @if (!sidebarCollapsed()) {
++              <button
++                type="button"
++                class="main-layout__group-header"
++                (click)="toggleGroup(grp.key)"
++                [attr.aria-expanded]="!isGroupCollapsed(grp.key)"
++              >
++                <span>{{ grp.label }}</span>
++                <mat-icon>{{ isGroupCollapsed(grp.key) ? 'expand_more' : 'expand_less' }}</mat-icon>
++              </button>
++            }
++            @if (sidebarCollapsed() || !isGroupCollapsed(grp.key)) {
++              @for (item of grp.items; track item.path) {
++                <a
++                  class="main-layout__nav-item"
++                  [routerLink]="item.path"
++                  routerLinkActive="main-layout__nav-item--active"
++                  [matTooltip]="sidebarCollapsed() ? (item.labelKey | translate) : ''"
++                  matTooltipPosition="right"
++                >
++                  <mat-icon aria-hidden="true">{{ item.icon }}</mat-icon>
++                  @if (!sidebarCollapsed()) {
++                    <span class="main-layout__nav-label">{{ item.labelKey | translate }}</span>
++                  }
++                </a>
+               }
+-            </a>
++            }
+           }
+         </nav>
+       </aside>
+ 
++    @if (paletteOpen()) {
++      <div class="cmd-backdrop no-print" (click)="closePalette()">
++        <div class="cmd-modal" (click)="$event.stopPropagation()" role="dialog" aria-label="Quick Jump">
++          <div class="cmd-input-row">
++            <mat-icon>search</mat-icon>
++            <input
++              type="text"
++              [(ngModel)]="paletteQuery"
++              (keydown.escape)="closePalette()"
++              (keydown.enter)="jumpToFirst()"
++              placeholder="Jump to module or page (e.g. projects, finance, notifications)..."
++              autofocus
++            />
++            <button mat-icon-button (click)="closePalette()"><mat-icon>close</mat-icon></button>
++          </div>
++          <div class="cmd-results">
++            @for (item of filteredPaletteItems(); track item.path) {
++              <button type="button" class="cmd-item" (click)="navigateFromPalette(item.path)">
++                <mat-icon>{{ item.icon }}</mat-icon>
++                <span>{{ item.fallbackLabel }}</span>
++                <small>{{ item.path }}</small>
++              </button>
++            } @empty {
++              <div class="cmd-empty">No matching modules found.</div>
++            }
++          </div>
++        </div>
++      </div>
++    }
++
+       <!-- ── Main content area ─────────────────────────────────────────── -->
+       <div class="main-layout__content-wrapper">
+ 
+@@ -127,6 +185,16 @@ interface NavItem {
+           </div>
+ 
+           <div class="main-layout__topbar-right">
++            <button
++              type="button"
++              class="topbar-cmd-btn no-print"
++              (click)="openPalette()"
++              matTooltip="Quick Jump (Ctrl+K)"
++            >
++              <mat-icon>search</mat-icon>
++              <span>Quick Jump</span>
++              <kbd>Ctrl+K</kbd>
++            </button>
+ 
+             <!-- Platform Console link (SuperAdmin only) -->
+             @if (isSuperAdmin()) {
+@@ -468,6 +536,114 @@ interface NavItem {
+       background: var(--bg-secondary, #f9fafb);
+     }
+ 
++    .main-layout__group-header {
++      display: flex;
++      align-items: center;
++      justify-content: space-between;
++      width: 100%;
++      padding: 0.5rem 0.75rem 0.25rem;
++      margin-top: 0.35rem;
++      background: transparent;
++      border: 0;
++      color: var(--text-secondary, #6b7280);
++      font-size: 0.6875rem;
++      font-weight: 700;
++      text-transform: uppercase;
++      letter-spacing: 0.06em;
++      cursor: pointer;
++
++      mat-icon { font-size: 16px; width: 16px; height: 16px; }
++    }
++
++    .topbar-cmd-btn {
++      display: inline-flex;
++      align-items: center;
++      gap: 0.4rem;
++      padding: 0.35rem 0.65rem;
++      border: 1px solid var(--border-color, #e5e7eb);
++      border-radius: 8px;
++      background: var(--bg-secondary, #f9fafb);
++      color: var(--text-secondary, #6b7280);
++      font-size: 0.8125rem;
++      cursor: pointer;
++
++      mat-icon { font-size: 17px; width: 17px; height: 17px; }
++      kbd {
++        font-size: 0.7rem;
++        padding: 1px 5px;
++        border-radius: 4px;
++        border: 1px solid var(--border-color, #d1d5db);
++        background: var(--bg-primary, #ffffff);
++      }
++    }
++
++    .cmd-backdrop {
++      position: fixed;
++      inset: 0;
++      z-index: 1200;
++      background: rgba(15, 23, 42, 0.48);
++      display: flex;
++      align-items: flex-start;
++      justify-content: center;
++      padding-top: 10vh;
++    }
++
++    .cmd-modal {
++      width: min(560px, 92vw);
++      background: var(--bg-primary, #ffffff);
++      border-radius: 12px;
++      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
++      overflow: hidden;
++    }
++
++    .cmd-input-row {
++      display: flex;
++      align-items: center;
++      gap: 0.5rem;
++      padding: 0.75rem 1rem;
++      border-bottom: 1px solid var(--border-color, #e5e7eb);
++
++      input {
++        flex: 1;
++        border: 0;
++        outline: none;
++        font-size: 0.95rem;
++        background: transparent;
++        color: var(--text-primary, #111827);
++      }
++    }
++
++    .cmd-results { max-height: 340px; overflow-y: auto; padding: 0.5rem; }
++
++    .cmd-item {
++      width: 100%;
++      display: flex;
++      align-items: center;
++      gap: 0.75rem;
++      padding: 0.6rem 0.75rem;
++      border: 0;
++      border-radius: 8px;
++      background: transparent;
++      color: var(--text-primary, #111827);
++      cursor: pointer;
++      text-align: left;
++
++      span { flex: 1; font-weight: 500; }
++      small { opacity: 0.6; font-family: monospace; }
++      &:hover { background: var(--bg-secondary, #f3f4f6); }
++    }
++
++    .cmd-empty { padding: 1.25rem; text-align: center; opacity: 0.65; }
++
++    @media print {
++      .main-layout { display: block !important; }
++      .main-layout__sidebar,
++      .main-layout__topbar,
++      .global-progress-bar,
++      .no-print { display: none !important; }
++      .main-layout__content { padding: 0 !important; overflow: visible !important; }
++    }
++
+     // ── Responsive ───────────────────────────────────────────────────────
+     @media (max-width: 768px) {
+       .main-layout {
+@@ -513,47 +689,129 @@ export default class MainLayoutComponent implements OnInit, OnDestroy {
+ 
+   readonly platformConsoleUrl = environment.platformConsoleUrl;
+ 
++  readonly paletteOpen = signal(false);
++  paletteQuery = '';
++  private readonly collapsedGroups = signal<Record<string, boolean>>(this.loadCollapsedGroups());
++
++  private readonly groupDefinitions: Array<{ key: NavGroupKey; label: string }> = [
++    { key: 'core', label: 'Core & Identity' },
++    { key: 'programs', label: 'Programs' },
++    { key: 'finance', label: 'Finance & Supply' },
++    { key: 'operations', label: 'Operations' },
++    { key: 'analytics', label: 'Collaboration & Analytics' },
++  ];
++
+   readonly navItems: NavItem[] = [
+-    { path: '/dashboard', labelKey: 'nav.dashboard', icon: 'dashboard' },
+-    { path: '/users', labelKey: 'nav.users', icon: 'people' },
+-    { path: '/roles', labelKey: 'nav.roles', icon: 'admin_panel_settings' },
+-    { path: '/offices', labelKey: 'nav.offices', icon: 'business', permission: 'identity.offices.read' },
+-    { path: '/locations', labelKey: 'nav.locations', icon: 'location_on', permission: 'identity.locations.read' },
+-    { path: '/settings/organization', labelKey: 'nav.orgSettings', icon: 'corporate_fare', permission: 'orgsetup.organization.read' },
+-    { path: '/projects', labelKey: 'nav.projects', icon: 'folder_open' },
+-    { path: '/planning', labelKey: 'nav.planning', icon: 'event_note' },
+-    { path: '/reporting', labelKey: 'nav.reporting', icon: 'assessment' },
+-    { path: '/meal', labelKey: 'nav.meal', icon: 'monitoring' },
+-    { path: '/participants', labelKey: 'nav.participants', icon: 'groups' },
+-    { path: '/procurement', labelKey: 'nav.procurement', icon: 'shopping_cart' },
+-    { path: '/finance', labelKey: 'nav.finance', icon: 'account_balance' },
+-    { path: '/cash-bank', labelKey: 'nav.cashBank', icon: 'account_balance_wallet' },
+-    { path: '/governance', labelKey: 'nav.governance', icon: 'gavel' },
+-    { path: '/hr', labelKey: 'nav.hr', icon: 'badge' },
+-    { path: '/administration', labelKey: 'nav.administration', icon: 'business' },
+-    { path: '/assets', labelKey: 'nav.assets', icon: 'inventory_2' },
+-    { path: '/training', labelKey: 'nav.training', icon: 'school' },
+-    { path: '/travel', labelKey: 'nav.travel', icon: 'flight' },
+-    { path: '/field-ops', labelKey: 'nav.fieldOps', icon: 'location_searching' },
+-    { path: '/tasks', labelKey: 'nav.tasks', icon: 'task_alt' },
+-    { path: '/risk', labelKey: 'nav.risk', icon: 'warning' },
+-    { path: '/donors', labelKey: 'nav.donors', icon: 'volunteer_activism' },
+-    { path: '/chat', labelKey: 'nav.chat', icon: 'chat' },
+-    { path: '/notifications', labelKey: 'nav.notifications', icon: 'notifications' },
+-    { path: '/documents', labelKey: 'nav.documents', icon: 'description' },
+-    { path: '/feedback', labelKey: 'nav.feedback', icon: 'feedback' },
+-    { path: '/dashboards', labelKey: 'nav.dashboards', icon: 'analytics' },
+-    { path: '/settings', labelKey: 'nav.settings', icon: 'settings' },
+-    { path: '/knowledge', labelKey: 'nav.knowledge', icon: 'menu_book' },
+-    { path: '/partnerships', labelKey: 'nav.partnerships', icon: 'handshake' },
+-    { path: '/reports', labelKey: 'nav.reports', icon: 'summarize' },
+-    { path: '/import-export', labelKey: 'nav.importExport', icon: 'import_export' },
++    { path: '/dashboard', labelKey: 'nav.dashboard', fallbackLabel: 'Dashboard', icon: 'dashboard', group: 'core' },
++    { path: '/users', labelKey: 'nav.users', fallbackLabel: 'Users', icon: 'people', group: 'core' },
++    { path: '/roles', labelKey: 'nav.roles', fallbackLabel: 'Roles & Permissions', icon: 'admin_panel_settings', group: 'core' },
++    { path: '/offices', labelKey: 'nav.offices', fallbackLabel: 'Offices', icon: 'business', group: 'core', permission: 'identity.offices.read' },
++    { path: '/locations', labelKey: 'nav.locations', fallbackLabel: 'Locations', icon: 'location_on', group: 'core', permission: 'identity.locations.read' },
++    { path: '/settings/organization', labelKey: 'nav.orgSettings', fallbackLabel: 'Organization Settings', icon: 'corporate_fare', group: 'core', permission: 'orgsetup.organization.read' },
++    { path: '/settings/notifications', labelKey: 'nav.notificationSettings', fallbackLabel: 'Notification Channels', icon: 'mark_email_read', group: 'core' },
++
++    { path: '/projects', labelKey: 'nav.projects', fallbackLabel: 'Projects', icon: 'folder_open', group: 'programs' },
++    { path: '/planning', labelKey: 'nav.planning', fallbackLabel: 'Planning', icon: 'event_note', group: 'programs' },
++    { path: '/meal', labelKey: 'nav.meal', fallbackLabel: 'MEAL & Indicators', icon: 'monitoring', group: 'programs' },
++    { path: '/participants', labelKey: 'nav.participants', fallbackLabel: 'Participants', icon: 'groups', group: 'programs' },
++    { path: '/reporting', labelKey: 'nav.reporting', fallbackLabel: 'Program Reporting', icon: 'assessment', group: 'programs' },
++    { path: '/field-ops', labelKey: 'nav.fieldOps', fallbackLabel: 'Field Operations', icon: 'location_searching', group: 'programs' },
++
++    { path: '/finance', labelKey: 'nav.finance', fallbackLabel: 'Fund Accounting', icon: 'account_balance', group: 'finance' },
++    { path: '/cash-bank', labelKey: 'nav.cashBank', fallbackLabel: 'Cash & Bank', icon: 'account_balance_wallet', group: 'finance' },
++    { path: '/procurement', labelKey: 'nav.procurement', fallbackLabel: 'Procurement', icon: 'shopping_cart', group: 'finance' },
++    { path: '/assets', labelKey: 'nav.assets', fallbackLabel: 'Assets', icon: 'inventory_2', group: 'finance' },
++    { path: '/donors', labelKey: 'nav.donors', fallbackLabel: 'Donors & Grants', icon: 'volunteer_activism', group: 'finance' },
++    { path: '/partnerships', labelKey: 'nav.partnerships', fallbackLabel: 'Partnerships', icon: 'handshake', group: 'finance' },
++
++    { path: '/tasks', labelKey: 'nav.tasks', fallbackLabel: 'Tasks', icon: 'task_alt', group: 'operations' },
++    { path: '/risk', labelKey: 'nav.risk', fallbackLabel: 'Risk Register', icon: 'warning', group: 'operations' },
++    { path: '/training', labelKey: 'nav.training', fallbackLabel: 'Training', icon: 'school', group: 'operations' },
++    { path: '/travel', labelKey: 'nav.travel', fallbackLabel: 'Travel', icon: 'flight', group: 'operations' },
++    { path: '/hr', labelKey: 'nav.hr', fallbackLabel: 'Human Resources', icon: 'badge', group: 'operations' },
++    { path: '/governance', labelKey: 'nav.governance', fallbackLabel: 'Governance', icon: 'gavel', group: 'operations' },
++    { path: '/administration', labelKey: 'nav.administration', fallbackLabel: 'Administration', icon: 'business', group: 'operations' },
++
++    { path: '/chat', labelKey: 'nav.chat', fallbackLabel: 'Team Chat', icon: 'chat', group: 'analytics' },
++    { path: '/notifications', labelKey: 'nav.notifications', fallbackLabel: 'Notifications', icon: 'notifications', group: 'analytics' },
++    { path: '/documents', labelKey: 'nav.documents', fallbackLabel: 'Documents', icon: 'description', group: 'analytics' },
++    { path: '/feedback', labelKey: 'nav.feedback', fallbackLabel: 'Feedback & CRM', icon: 'feedback', group: 'analytics' },
++    { path: '/knowledge', labelKey: 'nav.knowledge', fallbackLabel: 'Knowledge Base', icon: 'menu_book', group: 'analytics' },
++    { path: '/dashboards', labelKey: 'nav.dashboards', fallbackLabel: 'Dashboards', icon: 'analytics', group: 'analytics' },
++    { path: '/reports', labelKey: 'nav.reports', fallbackLabel: 'System Reports', icon: 'summarize', group: 'analytics' },
++    { path: '/import-export', labelKey: 'nav.importExport', fallbackLabel: 'Import & Export', icon: 'import_export', group: 'analytics' },
++    { path: '/settings', labelKey: 'nav.settings', fallbackLabel: 'Settings', icon: 'settings', group: 'analytics' },
+   ];
+ 
+   readonly visibleNavItems = computed(() =>
+     this.navItems.filter((item) => !item.permission || this.permissionService.hasPermission(item.permission))
+   );
+ 
++  readonly groupedNavItems = computed<NavGroup[]>(() => {
++    const visible = this.visibleNavItems();
++    return this.groupDefinitions
++      .map((g) => ({ key: g.key, label: g.label, items: visible.filter((i) => i.group === g.key) }))
++      .filter((g) => g.items.length > 0);
++  });
++
++  @HostListener('window:keydown', ['$event'])
++  onKeyDown(ev: KeyboardEvent): void {
++    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
++      ev.preventDefault();
++      this.paletteOpen.update((v) => !v);
++      this.paletteQuery = '';
++    }
++  }
++
++  openPalette(): void {
++    this.paletteQuery = '';
++    this.paletteOpen.set(true);
++  }
++
++  closePalette(): void {
++    this.paletteOpen.set(false);
++  }
++
++  filteredPaletteItems(): NavItem[] {
++    const q = this.paletteQuery.trim().toLowerCase();
++    const list = this.visibleNavItems();
++    if (!q) return list.slice(0, 12);
++    return list.filter(
++      (i) => i.fallbackLabel.toLowerCase().includes(q) || i.path.toLowerCase().includes(q)
++    );
++  }
++
++  jumpToFirst(): void {
++    const first = this.filteredPaletteItems()[0];
++    if (first) this.navigateFromPalette(first.path);
++  }
++
++  navigateFromPalette(path: string): void {
++    this.paletteOpen.set(false);
++    this.router.navigateByUrl(path);
++  }
++
++  isGroupCollapsed(key: NavGroupKey): boolean {
++    return !!this.collapsedGroups()[key];
++  }
++
++  toggleGroup(key: NavGroupKey): void {
++    this.collapsedGroups.update((curr) => {
++      const next = { ...curr, [key]: !curr[key] };
++      try { localStorage.setItem('ethelpms.navGroups', JSON.stringify(next)); } catch { }
++      return next;
++    });
++  }
++
++  private loadCollapsedGroups(): Record<string, boolean> {
++    try {
++      const raw = localStorage.getItem('ethelpms.navGroups');
++      return raw ? JSON.parse(raw) : {};
++    } catch {
++      return {};
++    }
++  }
++
+   ngOnInit(): void {
+     // Load unread count immediately and after each navigation
+     this.loadUnreadCount();
+diff --git a/src/Host/NGO.PMS.API/Program.cs b/src/Host/NGO.PMS.API/Program.cs
+index 189294f..ad6878e 100644
+--- a/src/Host/NGO.PMS.API/Program.cs
++++ b/src/Host/NGO.PMS.API/Program.cs
+@@ -16,7 +16,9 @@ using FluentValidation;
+ using Hangfire;
+ using Hangfire.PostgreSql;
+ using MediatR;
++using System.IO.Compression;
+ using Microsoft.AspNetCore.Authentication.JwtBearer;
++using Microsoft.AspNetCore.ResponseCompression;
+ using Microsoft.AspNetCore.Authorization;
+ using Microsoft.IdentityModel.Tokens;
+ using Microsoft.EntityFrameworkCore;
+@@ -359,6 +361,15 @@ builder.Services.AddHangfire(config => config
+     .UseRecommendedSerializerSettings()
+     .UsePostgreSqlStorage(options =>
+         options.UseNpgsqlConnection(connectionString)));
++builder.Services.AddResponseCompression(options =>
++{
++    options.EnableForHttps = true;
++    options.Providers.Add<BrotliCompressionProvider>();
++    options.Providers.Add<GzipCompressionProvider>();
++});
++builder.Services.Configure<BrotliCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
++builder.Services.Configure<GzipCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
++
+ builder.Services.AddHangfireServer(options =>
+ {
+     options.WorkerCount = builder.Configuration.GetValue("Hangfire:WorkerCount", 2);
+@@ -589,6 +600,7 @@ if (app.Environment.IsDevelopment())
+     app.UseSwaggerUI(c => c.SwaggerEndpoint("/swagger/v1/swagger.json", "EthelPMS API v1"));
+ }
+ 
++app.UseResponseCompression();
+ app.UseCors("default");
+ app.UseRateLimiter();
+ app.UseAuthentication();

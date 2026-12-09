@@ -257,6 +257,11 @@ export default class AdminLayoutComponent {
     { label: 'Dashboard', icon: 'dashboard', route: '/dashboard' },
     { label: 'Tenants', icon: 'business', route: '/tenants' },
     { label: 'Packages', icon: 'inventory_2', route: '/packages' },
+    { label: 'System Health', icon: 'monitor_heart', route: '/system-health' },
+    { label: 'Tenant Health', icon: 'domain_verification', route: '/system-health/tenants' },
+    { label: 'Incidents', icon: 'bug_report', route: '/system-health/incidents' },
+    { label: 'Platform View', icon: 'hub', route: '/system-health/platform' },
+    { label: 'Alert Thresholds', icon: 'tune', route: '/system-health/settings/thresholds' },
   ];
 
   toggleSidebar(): void {

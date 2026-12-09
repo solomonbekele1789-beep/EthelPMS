@@ -37,7 +37,8 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
                         await using var conn = new NpgsqlConnection(connStr);
                         var row = await conn.QueryFirstOrDefaultAsync<TenantRow>(
                             """
-                            SELECT id, slug, name, status, connection_string, max_users, max_projects
+                            SELECT id, slug, name, status, connection_string, max_users, max_projects,
+                                   trial_ends_at AS TrialEndsAt, COALESCE(trial_lock_mode, 'ReadOnly') AS TrialLockMode
                             FROM platform.tenants
                             WHERE id = @Id AND is_deleted = false
                             """,
@@ -53,13 +54,19 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
                                 """,
                                 new { Id = tenantId })).ToList();
 
+                            var isActive = string.Equals(row.Status, "Active", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(row.Status, "Trial", StringComparison.OrdinalIgnoreCase);
+
                             return new EthelTenantInfo
                             {
                                 Id = row.Id.ToString(),
                                 Identifier = row.Slug,
                                 Name = row.Name,
                                 ConnectionString = row.ConnectionString,
-                                IsActive = string.Equals(row.Status, "Active", StringComparison.OrdinalIgnoreCase),
+                                Status = row.Status,
+                                IsActive = isActive,
+                                TrialEndsAt = row.TrialEndsAt,
+                                TrialLockMode = row.TrialLockMode,
                                 MaxUsers = row.MaxUsers,
                                 MaxProjects = row.MaxProjects,
                                 EnabledModules = modules
@@ -77,6 +84,7 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
                 {
                     Id = tenantId.ToString(),
                     Identifier = tenantId.ToString(),
+                    Status = "Active",
                     IsActive = true,
                     SubscriptionTier = env.IsDevelopment() ? "enterprise" : "free",
                     EnabledModules = env.IsDevelopment()
@@ -98,5 +106,7 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
         string Status,
         string? ConnectionString,
         int MaxUsers,
-        int MaxProjects);
+        int MaxProjects,
+        DateTimeOffset? TrialEndsAt,
+        string TrialLockMode);
 }

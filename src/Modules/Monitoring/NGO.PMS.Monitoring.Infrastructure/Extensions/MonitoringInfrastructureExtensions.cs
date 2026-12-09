@@ -17,8 +17,9 @@ public static class MonitoringInfrastructureExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString("Default")
-            ?? throw new InvalidOperationException("Connection string 'Default' not found.");
+        var connectionString = configuration.GetConnectionString("DefaultConnection")
+            ?? configuration.GetConnectionString("Default")
+            ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
 
         services.AddDbContext<MonitoringDbContext>(options =>
             options
@@ -39,6 +40,8 @@ public static class MonitoringInfrastructureExtensions
 
         // Health aggregator
         services.AddScoped<ISystemHealthAggregator, SystemHealthAggregator>();
+        services.AddScoped<IMonitoringRepository, MonitoringRepository>();
+        services.AddScoped<ISuperAdminRecipientProvider, SuperAdminRecipientProvider>();
 
         // Health checks (extend existing registration)
         services.AddHealthChecks()

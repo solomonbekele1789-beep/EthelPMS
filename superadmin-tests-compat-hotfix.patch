@@ -1,0 +1,85 @@
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ReactivateTenant/ReactivateTenantCommandHandler.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ReactivateTenant/ReactivateTenantCommandHandler.cs
+index 7226403..95b070f 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ReactivateTenant/ReactivateTenantCommandHandler.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ReactivateTenant/ReactivateTenantCommandHandler.cs
+@@ -9,11 +9,11 @@ namespace NGO.PMS.PlatformAdmin.Application.Tenants.Commands.ReactivateTenant;
+ public class ReactivateTenantCommandHandler : IRequestHandler<ReactivateTenantCommand>
+ {
+     private readonly IPlatformDbContext _db;
+-    private readonly ITenantCacheInvalidator _cacheInvalidator;
++    private readonly ITenantCacheInvalidator? _cacheInvalidator;
+ 
+     public ReactivateTenantCommandHandler(
+         IPlatformDbContext db,
+-        ITenantCacheInvalidator cacheInvalidator)
++        ITenantCacheInvalidator? cacheInvalidator = null)
+     {
+         _db = db;
+         _cacheInvalidator = cacheInvalidator;
+@@ -30,6 +30,6 @@ public class ReactivateTenantCommandHandler : IRequestHandler<ReactivateTenantCo
+ 
+         tenant.Reactivate();
+         await _db.SaveChangesAsync(cancellationToken);
+-        _cacheInvalidator.Invalidate(tenant.Id);
++        _cacheInvalidator?.Invalidate(tenant.Id);
+     }
+ }
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/SuspendTenant/SuspendTenantCommandHandler.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/SuspendTenant/SuspendTenantCommandHandler.cs
+index 4d6bab1..a9ea7c2 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/SuspendTenant/SuspendTenantCommandHandler.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/SuspendTenant/SuspendTenantCommandHandler.cs
+@@ -9,13 +9,13 @@ namespace NGO.PMS.PlatformAdmin.Application.Tenants.Commands.SuspendTenant;
+ public class SuspendTenantCommandHandler : IRequestHandler<SuspendTenantCommand>
+ {
+     private readonly IPlatformDbContext _db;
+-    private readonly ITenantCacheInvalidator _cacheInvalidator;
+-    private readonly ITenantSessionRevoker _sessionRevoker;
++    private readonly ITenantCacheInvalidator? _cacheInvalidator;
++    private readonly ITenantSessionRevoker? _sessionRevoker;
+ 
+     public SuspendTenantCommandHandler(
+         IPlatformDbContext db,
+-        ITenantCacheInvalidator cacheInvalidator,
+-        ITenantSessionRevoker sessionRevoker)
++        ITenantCacheInvalidator? cacheInvalidator = null,
++        ITenantSessionRevoker? sessionRevoker = null)
+     {
+         _db = db;
+         _cacheInvalidator = cacheInvalidator;
+@@ -34,7 +34,8 @@ public class SuspendTenantCommandHandler : IRequestHandler<SuspendTenantCommand>
+         tenant.Suspend(request.Reason);
+         await _db.SaveChangesAsync(cancellationToken);
+ 
+-        _cacheInvalidator.Invalidate(tenant.Id);
+-        await _sessionRevoker.RevokeAllForTenantAsync(tenant.Id, cancellationToken);
++        _cacheInvalidator?.Invalidate(tenant.Id);
++        if (_sessionRevoker is not null)
++            await _sessionRevoker.RevokeAllForTenantAsync(tenant.Id, cancellationToken);
+     }
+ }
+diff --git a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ToggleModule/ToggleModuleCommandHandler.cs b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ToggleModule/ToggleModuleCommandHandler.cs
+index 60e27c1..f26575b 100644
+--- a/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ToggleModule/ToggleModuleCommandHandler.cs
++++ b/src/Modules/PlatformAdmin/NGO.PMS.PlatformAdmin.Application/Tenants/Commands/ToggleModule/ToggleModuleCommandHandler.cs
+@@ -11,11 +11,11 @@ namespace NGO.PMS.PlatformAdmin.Application.Tenants.Commands.ToggleModule;
+ public class ToggleModuleCommandHandler : IRequestHandler<ToggleModuleCommand>
+ {
+     private readonly IPlatformDbContext _db;
+-    private readonly ITenantCacheInvalidator _cacheInvalidator;
++    private readonly ITenantCacheInvalidator? _cacheInvalidator;
+ 
+     public ToggleModuleCommandHandler(
+         IPlatformDbContext db,
+-        ITenantCacheInvalidator cacheInvalidator)
++        ITenantCacheInvalidator? cacheInvalidator = null)
+     {
+         _db = db;
+         _cacheInvalidator = cacheInvalidator;
+@@ -66,6 +66,6 @@ public class ToggleModuleCommandHandler : IRequestHandler<ToggleModuleCommand>
+ 
+         tenant.AddDomainEvent(new TenantModuleToggledEvent(request.TenantId, request.ModuleName, request.Enabled));
+         await _db.SaveChangesAsync(cancellationToken);
+-        _cacheInvalidator.Invalidate(request.TenantId);
++        _cacheInvalidator?.Invalidate(request.TenantId);
+     }
+ }

@@ -51,6 +51,35 @@ export const routes: Routes = [
         redirectTo: 'subscriptions',
         pathMatch: 'full',
       },
+      {
+        path: 'system-health',
+        children: [
+          {
+            path: '',
+            loadComponent: () => import('./pages/system-health/overview/system-health-overview.component'),
+          },
+          {
+            path: 'tenants',
+            loadComponent: () => import('./pages/system-health/tenant-health/tenant-health-overview.component'),
+          },
+          {
+            path: 'incidents',
+            loadComponent: () => import('./pages/system-health/incident-list/incident-list.component'),
+          },
+          {
+            path: 'incidents/:id',
+            loadComponent: () => import('./pages/system-health/incident-detail/incident-detail.component'),
+          },
+          {
+            path: 'platform',
+            loadComponent: () => import('./pages/system-health/platform-incidents/platform-incidents.component'),
+          },
+          {
+            path: 'settings/thresholds',
+            loadComponent: () => import('./pages/system-health/threshold-config/threshold-config.component'),
+          },
+        ],
+      },
     ],
   },
   { path: '**', redirectTo: 'login' },

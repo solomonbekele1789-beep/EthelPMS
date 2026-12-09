@@ -1,4 +1,6 @@
+using MediatR;
 using Microsoft.EntityFrameworkCore;
+using NGO.PMS.Contracts.IntegrationEvents.Monitoring;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NGO.PMS.Monitoring.Application.DTOs;
@@ -30,6 +32,8 @@ public class CorrelateEventsJob
             await using var scope = _scopeFactory.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<MonitoringDbContext>();
             var scopeClassifier = scope.ServiceProvider.GetRequiredService<IScopeClassifier>();
+            var publisher = scope.ServiceProvider.GetRequiredService<IPublisher>();
+            var superAdminProvider = scope.ServiceProvider.GetRequiredService<ISuperAdminRecipientProvider>();
 
             var unprocessed = await db.SystemEvents
                 .Where(e => !e.IsProcessed)
@@ -57,7 +61,11 @@ public class CorrelateEventsJob
                 var existingIncident = await db.Incidents
                     .FirstOrDefaultAsync(i =>
                         i.Fingerprint == group.Key &&
-                        i.Status != IncidentStatus.Resolved, ct);
+                        i.Status != IncidentStatus.Resolved, ct)
+                    ?? await db.Incidents
+                        .Where(i => i.Fingerprint == group.Key && i.Status == IncidentStatus.Resolved)
+                        .OrderByDescending(i => i.LastOccurrenceAt)
+                        .FirstOrDefaultAsync(ct);
 
                 if (existingIncident is null)
                 {
@@ -86,10 +94,18 @@ public class CorrelateEventsJob
 
                     db.Incidents.Add(existingIncident);
                     await db.SaveChangesAsync(ct);
-                }
 
-                foreach (var evt in events)
-                    existingIncident.RecordOccurrence(evt, distinctTenants.Count);
+                    foreach (var evt in events)
+                        existingIncident.RecordOccurrence(evt, distinctTenants.Count);
+
+                    await PublishIncidentCreatedNotificationsAsync(
+                        existingIncident, publisher, superAdminProvider, ct);
+                }
+                else
+                {
+                    foreach (var evt in events)
+                        existingIncident.RecordOccurrence(evt, distinctTenants.Count);
+                }
 
                 foreach (var evt in events)
                     evt.MarkProcessed();
@@ -131,4 +147,45 @@ public class CorrelateEventsJob
         ErrorMessage = evt.ErrorMessage,
         OccurredAt = evt.OccurredAt
     };
+
+    private static async Task PublishIncidentCreatedNotificationsAsync(
+        Incident incident,
+        IPublisher publisher,
+        ISuperAdminRecipientProvider superAdminProvider,
+        CancellationToken ct)
+    {
+        var recipients = await superAdminProvider.GetSuperAdminUserIdsAsync(ct);
+        if (recipients.Count == 0) return;
+
+        var orgId = incident.OrganizationId ?? Guid.Empty;
+
+        if (incident.Severity == IncidentSeverity.Critical || incident.Scope == IncidentScope.Platform)
+        {
+            await publisher.Publish(new CriticalIncidentDetectedIntegrationEvent
+            {
+                OrganizationId = orgId,
+                IncidentId = incident.Id,
+                IncidentNumber = incident.IncidentNumber,
+                Title = incident.Title,
+                Severity = incident.Severity.ToString(),
+                Scope = incident.Scope.ToString(),
+                AffectedTenantCount = incident.AffectedTenantCount,
+                RecipientUserIds = recipients
+            }, ct);
+        }
+        else
+        {
+            await publisher.Publish(new IncidentCreatedIntegrationEvent
+            {
+                OrganizationId = orgId,
+                IncidentId = incident.Id,
+                IncidentNumber = incident.IncidentNumber,
+                Title = incident.Title,
+                Severity = incident.Severity.ToString(),
+                Scope = incident.Scope.ToString(),
+                AffectedTenantCount = incident.AffectedTenantCount,
+                RecipientUserIds = recipients
+            }, ct);
+        }
+    }
 }

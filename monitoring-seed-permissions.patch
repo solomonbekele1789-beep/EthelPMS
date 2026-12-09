@@ -1,0 +1,39 @@
+diff --git a/docs/plans/monitoring/MONITORING-MASTER-PLAN.md b/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
+index e7e972d..a632e90 100644
+--- a/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
++++ b/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
+@@ -25,7 +25,7 @@
+ | 3 | Incident correlation engine | [x] | — | Done |
+ | 4 | Health check infrastructure | [x] | — | Done |
+ | 5 | Incident domain + application layer | [x] | — | Done |
+-| 6 | Monitoring API (controllers + permissions) | [x] | — | Done (seed SuperAdmin perms pending) |
++| 6 | Monitoring API (controllers + permissions) | [x] | — | Done |
+ | 7 | Notifications integration | [x] | — | Done |
+ | 8 | Frontend — Angular module scaffold | — | [x] | Done |
+ | 9 | Frontend — System Health Overview page | — | [x] | Done |
+diff --git a/src/Host/NGO.PMS.API/DbUp/SeedData/1031_seed_monitoring_permissions.sql b/src/Host/NGO.PMS.API/DbUp/SeedData/1031_seed_monitoring_permissions.sql
+new file mode 100644
+index 0000000..674ca10
+--- /dev/null
++++ b/src/Host/NGO.PMS.API/DbUp/SeedData/1031_seed_monitoring_permissions.sql
+@@ -0,0 +1,20 @@
++-- =============================================================
++-- 1031: Monitoring module permissions (SuperAdmin platform only)
++-- =============================================================
++
++INSERT INTO identity.permissions (id, code, module, resource, action, display_name)
++VALUES
++    (gen_random_uuid(), 'monitoring.incidents.view',    'monitoring', 'incidents',  'view',   'View system incidents'),
++    (gen_random_uuid(), 'monitoring.incidents.manage',  'monitoring', 'incidents',  'manage', 'Acknowledge, assign, resolve and annotate incidents'),
++    (gen_random_uuid(), 'monitoring.health.view',       'monitoring', 'health',     'view',   'View platform and tenant system health'),
++    (gen_random_uuid(), 'monitoring.thresholds.manage', 'monitoring', 'thresholds', 'manage', 'Configure proactive alert thresholds')
++ON CONFLICT DO NOTHING;
++
++-- Assign monitoring permissions to existing SuperAdmin / PlatformAdmin roles (idempotent)
++INSERT INTO identity.role_permissions (role_id, permission_id)
++SELECT r.id, p.id
++FROM identity.roles r
++CROSS JOIN identity.permissions p
++WHERE LOWER(r.name) IN ('superadmin', 'platformadmin')
++  AND p.module = 'monitoring'
++ON CONFLICT DO NOTHING;

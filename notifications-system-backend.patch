@@ -1,0 +1,2185 @@
+diff --git a/src/Host/NGO.PMS.API/DbUp/Scripts/0047_notification_providers_and_delivery.sql b/src/Host/NGO.PMS.API/DbUp/Scripts/0047_notification_providers_and_delivery.sql
+new file mode 100644
+index 0000000..cdb4248
+--- /dev/null
++++ b/src/Host/NGO.PMS.API/DbUp/Scripts/0047_notification_providers_and_delivery.sql
+@@ -0,0 +1,102 @@
++-- =============================================================
++-- 0047: Multi-Tenant Email & SMS Notification Providers,
++--       Channel Policies, and Delivery Audit Logs
++-- =============================================================
++
++-- 1. SuperAdmin System Default Providers (Activation, Platform Alerts, Optional Fallback)
++CREATE TABLE IF NOT EXISTS platform.system_notification_providers (
++    id                  UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
++    channel             VARCHAR(10)   NOT NULL CHECK (channel IN ('Email', 'Sms')),
++    provider_name       VARCHAR(40)   NOT NULL,
++    api_key_encrypted   TEXT          NOT NULL,
++    api_key_last4       VARCHAR(10)   NOT NULL,
++    extra_config_enc    TEXT,
++    sender_identity     VARCHAR(150)  NOT NULL,
++    sender_display_name VARCHAR(150),
++    is_active           BOOLEAN       NOT NULL DEFAULT TRUE,
++    key_version         INT           NOT NULL DEFAULT 1,
++    last_tested_at      TIMESTAMPTZ,
++    last_test_status    VARCHAR(20),
++    last_error_message  TEXT,
++    updated_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
++    updated_by          VARCHAR(128)
++);
++
++CREATE UNIQUE INDEX IF NOT EXISTS uq_sys_notif_active_channel
++    ON platform.system_notification_providers (channel)
++    WHERE is_active = TRUE;
++
++-- 2. Per-Tenant Encrypted Provider API Keys (managed exclusively by SuperAdmin)
++CREATE TABLE IF NOT EXISTS platform.tenant_notification_providers (
++    id                  UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
++    tenant_id           UUID          NOT NULL REFERENCES platform.tenants(id) ON DELETE CASCADE,
++    channel             VARCHAR(10)   NOT NULL CHECK (channel IN ('Email', 'Sms')),
++    provider_name       VARCHAR(40)   NOT NULL,
++    api_key_encrypted   TEXT          NOT NULL,
++    api_key_last4       VARCHAR(10)   NOT NULL,
++    extra_config_enc    TEXT,
++    sender_identity     VARCHAR(150)  NOT NULL,
++    sender_display_name VARCHAR(150),
++    is_active           BOOLEAN       NOT NULL DEFAULT TRUE,
++    key_version         INT           NOT NULL DEFAULT 1,
++    last_tested_at      TIMESTAMPTZ,
++    last_test_status    VARCHAR(20),
++    last_error_message  TEXT,
++    created_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
++    updated_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW()
++);
++
++CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_notif_provider_channel
++    ON platform.tenant_notification_providers (tenant_id, channel)
++    WHERE is_active = TRUE;
++
++-- 3. Per-Tenant Channel Policy & Quotas
++CREATE TABLE IF NOT EXISTS platform.tenant_notification_policies (
++    tenant_id               UUID        PRIMARY KEY REFERENCES platform.tenants(id) ON DELETE CASCADE,
++    superadmin_allowed_mode VARCHAR(20) NOT NULL DEFAULT 'EmailAndSms',
++    tenant_selected_mode    VARCHAR(20) NOT NULL DEFAULT 'EmailOnly',
++    allow_system_fallback   BOOLEAN     NOT NULL DEFAULT FALSE,
++    monthly_email_limit     INT         NOT NULL DEFAULT 5000,
++    monthly_sms_limit       INT         NOT NULL DEFAULT 500,
++    quiet_hours_start       TIME,
++    quiet_hours_end         TIME,
++    default_language        VARCHAR(5)  NOT NULL DEFAULT 'en',
++    updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
++);
++
++-- 4. Delivery Audit & Retry Log
++CREATE TABLE IF NOT EXISTS collab.notification_delivery_logs (
++    id                  UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
++    notification_id     UUID          REFERENCES collab.notifications(id) ON DELETE SET NULL,
++    tenant_id           UUID,
++    channel             VARCHAR(10)   NOT NULL,
++    provider_name       VARCHAR(40)   NOT NULL,
++    used_system_default BOOLEAN       NOT NULL DEFAULT FALSE,
++    recipient_masked    VARCHAR(150)  NOT NULL,
++    event_type          VARCHAR(100)  NOT NULL,
++    status              VARCHAR(20)   NOT NULL,
++    provider_message_id VARCHAR(150),
++    sms_segments        INT           NOT NULL DEFAULT 0,
++    attempt_count       INT           NOT NULL DEFAULT 1,
++    error_code          VARCHAR(64),
++    error_message       TEXT,
++    created_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
++    delivered_at        TIMESTAMPTZ
++);
++
++CREATE INDEX IF NOT EXISTS ix_delivery_logs_tenant_created
++    ON collab.notification_delivery_logs (tenant_id, created_at DESC);
++
++CREATE INDEX IF NOT EXISTS ix_delivery_logs_provider_msg
++    ON collab.notification_delivery_logs (provider_message_id)
++    WHERE provider_message_id IS NOT NULL;
++
++-- 5. Grant DML to ethelpms_app (idempotent)
++DO $$ BEGIN
++  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'ethelpms_app') THEN
++    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform TO ethelpms_app;
++    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA collab TO ethelpms_app;
++    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform TO ethelpms_app;
++    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA collab TO ethelpms_app;
++  END IF;
++END $$;
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.API/Controllers/NotificationProvidersController.cs b/src/Modules/Notifications/NGO.PMS.Notifications.API/Controllers/NotificationProvidersController.cs
+new file mode 100644
+index 0000000..70d7aa5
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.API/Controllers/NotificationProvidersController.cs
+@@ -0,0 +1,450 @@
++using System.Security.Claims;
++using System.Text.Json;
++using Dapper;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.Extensions.Configuration;
++using NGO.PMS.Notifications.Application.Abstractions;
++using Npgsql;
++
++namespace NGO.PMS.Notifications.API.Controllers;
++
++/// <summary>
++/// SuperAdmin management of System Default and Per-Tenant encrypted Email/SMS providers,
++/// channel ceilings, quotas, live connection testing, and delivery logs.
++/// </summary>
++[ApiController]
++[Route("api/v1/platform/notification-providers")]
++[Authorize(Policy = "SuperAdmin")]
++public class NotificationProvidersController(
++    IConfiguration configuration,
++    ISecretProtector protector,
++    INotificationDeliveryDispatcher dispatcher) : ControllerBase
++{
++    // ── System Default Providers ────────────────────────────────
++    [HttpGet("system")]
++    public async Task<IActionResult> ListSystemProviders(CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var rows = await conn.QueryAsync<ProviderSummaryRow>(
++            """
++            SELECT id AS Id, channel AS Channel, provider_name AS ProviderName,
++                   api_key_last4 AS ApiKeyLast4, sender_identity AS SenderIdentity,
++                   sender_display_name AS SenderDisplayName, is_active AS IsActive,
++                   last_tested_at AS LastTestedAt, last_test_status AS LastTestStatus,
++                   last_error_message AS LastErrorMessage, updated_at AS UpdatedAt
++            FROM platform.system_notification_providers
++            WHERE is_active = true
++            ORDER BY channel
++            """);
++
++        return Ok(rows.Select(r => new
++        {
++            r.Id, r.Channel, r.ProviderName,
++            maskedKey = $"••••{r.ApiKeyLast4}",
++            r.SenderIdentity, r.SenderDisplayName, r.IsActive,
++            r.LastTestedAt, r.LastTestStatus, r.LastErrorMessage, r.UpdatedAt
++        }));
++    }
++
++    [HttpPut("system/{channel}")]
++    public async Task<IActionResult> UpsertSystemProvider(
++        string channel, [FromBody] UpsertProviderRequest request, CancellationToken ct)
++    {
++        var normalizedChannel = NormalizeChannel(channel);
++        if (normalizedChannel is null)
++            return BadRequest(new { message = "Channel must be 'Email' or 'Sms'." });
++
++        if (string.IsNullOrWhiteSpace(request.ProviderName) || string.IsNullOrWhiteSpace(request.SenderIdentity))
++            return BadRequest(new { message = "ProviderName and SenderIdentity are required." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var existing = await conn.QueryFirstOrDefaultAsync<ExistingKeyRow>(
++            "SELECT id AS Id, api_key_encrypted AS ApiKeyEncrypted, api_key_last4 AS ApiKeyLast4, extra_config_enc AS ExtraConfigEnc FROM platform.system_notification_providers WHERE channel = @Channel AND is_active = true LIMIT 1",
++            new { Channel = normalizedChannel });
++
++        var encKey = !string.IsNullOrWhiteSpace(request.ApiKey)
++            ? protector.Encrypt(request.ApiKey.Trim())
++            : existing?.ApiKeyEncrypted;
++
++        if (string.IsNullOrWhiteSpace(encKey))
++            return BadRequest(new { message = "ApiKey is required when creating a provider." });
++
++        var last4 = !string.IsNullOrWhiteSpace(request.ApiKey)
++            ? protector.GetLast4(request.ApiKey)
++            : existing!.ApiKeyLast4;
++
++        var encExtra = request.ExtraConfig is not null
++            ? protector.Encrypt(JsonSerializer.Serialize(request.ExtraConfig))
++            : existing?.ExtraConfigEnc;
++
++        var updatedBy = User.FindFirstValue("email") ?? "superadmin";
++
++        if (existing is not null)
++        {
++            await conn.ExecuteAsync(
++                """
++                UPDATE platform.system_notification_providers
++                SET provider_name = @ProviderName,
++                    api_key_encrypted = @ApiKeyEncrypted,
++                    api_key_last4 = @ApiKeyLast4,
++                    extra_config_enc = @ExtraConfigEnc,
++                    sender_identity = @SenderIdentity,
++                    sender_display_name = @SenderDisplayName,
++                    updated_at = NOW(),
++                    updated_by = @UpdatedBy
++                WHERE id = @Id
++                """,
++                new
++                {
++                    existing.Id,
++                    ProviderName = request.ProviderName.Trim().ToLowerInvariant(),
++                    ApiKeyEncrypted = encKey,
++                    ApiKeyLast4 = last4,
++                    ExtraConfigEnc = encExtra,
++                    SenderIdentity = request.SenderIdentity.Trim(),
++                    SenderDisplayName = request.SenderDisplayName?.Trim(),
++                    UpdatedBy = updatedBy
++                });
++        }
++        else
++        {
++            await conn.ExecuteAsync(
++                """
++                INSERT INTO platform.system_notification_providers
++                    (channel, provider_name, api_key_encrypted, api_key_last4, extra_config_enc,
++                     sender_identity, sender_display_name, is_active, updated_by)
++                VALUES
++                    (@Channel, @ProviderName, @ApiKeyEncrypted, @ApiKeyLast4, @ExtraConfigEnc,
++                     @SenderIdentity, @SenderDisplayName, true, @UpdatedBy)
++                """,
++                new
++                {
++                    Channel = normalizedChannel,
++                    ProviderName = request.ProviderName.Trim().ToLowerInvariant(),
++                    ApiKeyEncrypted = encKey,
++                    ApiKeyLast4 = last4,
++                    ExtraConfigEnc = encExtra,
++                    SenderIdentity = request.SenderIdentity.Trim(),
++                    SenderDisplayName = request.SenderDisplayName?.Trim(),
++                    UpdatedBy = updatedBy
++                });
++        }
++
++        return Ok(new { success = true, channel = normalizedChannel, maskedKey = $"••••{last4}" });
++    }
++
++    [HttpPost("system/{channel}/test")]
++    public async Task<IActionResult> TestSystemProvider(
++        string channel, [FromBody] TestProviderRequest request, CancellationToken ct)
++    {
++        var normalizedChannel = NormalizeChannel(channel);
++        if (normalizedChannel is null || string.IsNullOrWhiteSpace(request.Recipient))
++            return BadRequest(new { message = "Valid channel ('Email' or 'Sms') and recipient are required." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var row = await conn.QueryFirstOrDefaultAsync<ProviderSecretRow>(
++            """
++            SELECT id AS Id, provider_name AS ProviderName, api_key_encrypted AS ApiKeyEncrypted,
++                   extra_config_enc AS ExtraConfigEnc, sender_identity AS SenderIdentity,
++                   sender_display_name AS SenderDisplayName
++            FROM platform.system_notification_providers
++            WHERE channel = @Channel AND is_active = true LIMIT 1
++            """,
++            new { Channel = normalizedChannel });
++
++        if (row is null)
++            return NotFound(new { message = $"No active System Default {normalizedChannel} provider configured." });
++
++        var creds = BuildCredentials(row);
++        var result = normalizedChannel == "Email"
++            ? await dispatcher.SendDirectEmailTestAsync(creds, request.Recipient.Trim(), ct)
++            : await dispatcher.SendDirectSmsTestAsync(creds, request.Recipient.Trim(), ct);
++
++        await conn.ExecuteAsync(
++            """
++            UPDATE platform.system_notification_providers
++            SET last_tested_at = NOW(),
++                last_test_status = @Status,
++                last_error_message = @Error
++            WHERE id = @Id
++            """,
++            new { row.Id, Status = result.Success ? "Passed" : "Failed", Error = result.ErrorMessage });
++
++        return Ok(result);
++    }
++
++    // ── Per-Tenant Providers, Policy & Delivery Logs ────────────
++    [HttpGet("tenants/{tenantId:guid}")]
++    public async Task<IActionResult> GetTenantNotificationSetup(Guid tenantId, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var providers = (await conn.QueryAsync<ProviderSummaryRow>(
++            """
++            SELECT id AS Id, channel AS Channel, provider_name AS ProviderName,
++                   api_key_last4 AS ApiKeyLast4, sender_identity AS SenderIdentity,
++                   sender_display_name AS SenderDisplayName, is_active AS IsActive,
++                   last_tested_at AS LastTestedAt, last_test_status AS LastTestStatus,
++                   last_error_message AS LastErrorMessage, updated_at AS UpdatedAt
++            FROM platform.tenant_notification_providers
++            WHERE tenant_id = @TenantId AND is_active = true
++            ORDER BY channel
++            """,
++            new { TenantId = tenantId })).Select(r => new
++        {
++            r.Id, r.Channel, r.ProviderName,
++            maskedKey = $"••••{r.ApiKeyLast4}",
++            r.SenderIdentity, r.SenderDisplayName, r.IsActive,
++            r.LastTestedAt, r.LastTestStatus, r.LastErrorMessage, r.UpdatedAt
++        }).ToList();
++
++        var policy = await conn.QueryFirstOrDefaultAsync<TenantPolicyDto>(
++            """
++            SELECT superadmin_allowed_mode AS SuperadminAllowedMode,
++                   tenant_selected_mode AS TenantSelectedMode,
++                   allow_system_fallback AS AllowSystemFallback,
++                   monthly_email_limit AS MonthlyEmailLimit,
++                   monthly_sms_limit AS MonthlySmsLimit,
++                   quiet_hours_start::text AS QuietHoursStart,
++                   quiet_hours_end::text AS QuietHoursEnd,
++                   default_language AS DefaultLanguage
++            FROM platform.tenant_notification_policies
++            WHERE tenant_id = @TenantId
++            """,
++            new { TenantId = tenantId })
++            ?? new TenantPolicyDto("EmailAndSms", "EmailOnly", false, 5000, 500, null, null, "en");
++
++        var stats = await conn.QueryFirstOrDefaultAsync<DeliveryStatsRow>(
++            """
++            SELECT COUNT(1) FILTER (WHERE channel = 'Email' AND status IN ('Sent', 'Delivered'))::int AS EmailsSent30d,
++                   COUNT(1) FILTER (WHERE channel = 'Sms' AND status IN ('Sent', 'Delivered'))::int AS SmsSent30d,
++                   COALESCE(SUM(sms_segments) FILTER (WHERE channel = 'Sms' AND status IN ('Sent', 'Delivered')), 0)::int AS SmsSegments30d,
++                   COUNT(1) FILTER (WHERE status = 'Failed')::int AS Failed30d
++            FROM collab.notification_delivery_logs
++            WHERE tenant_id = @TenantId AND created_at >= NOW() - INTERVAL '30 days'
++            """,
++            new { TenantId = tenantId }) ?? new DeliveryStatsRow(0, 0, 0, 0);
++
++        var recentLogs = await conn.QueryAsync<DeliveryLogRow>(
++            """
++            SELECT id AS Id, channel AS Channel, provider_name AS ProviderName,
++                   used_system_default AS UsedSystemDefault, recipient_masked AS RecipientMasked,
++                   event_type AS EventType, status AS Status, provider_message_id AS ProviderMessageId,
++                   sms_segments AS SmsSegments, error_code AS ErrorCode, error_message AS ErrorMessage,
++                   created_at AS CreatedAt
++            FROM collab.notification_delivery_logs
++            WHERE tenant_id = @TenantId
++            ORDER BY created_at DESC
++            LIMIT 30
++            """,
++            new { TenantId = tenantId });
++
++        return Ok(new { providers, policy, stats, recentLogs });
++    }
++
++    [HttpPut("tenants/{tenantId:guid}/providers/{channel}")]
++    public async Task<IActionResult> UpsertTenantProvider(
++        Guid tenantId, string channel, [FromBody] UpsertProviderRequest request, CancellationToken ct)
++    {
++        var normalizedChannel = NormalizeChannel(channel);
++        if (normalizedChannel is null)
++            return BadRequest(new { message = "Channel must be 'Email' or 'Sms'." });
++
++        if (string.IsNullOrWhiteSpace(request.ProviderName) || string.IsNullOrWhiteSpace(request.SenderIdentity))
++            return BadRequest(new { message = "ProviderName and SenderIdentity are required." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var existing = await conn.QueryFirstOrDefaultAsync<ExistingKeyRow>(
++            "SELECT id AS Id, api_key_encrypted AS ApiKeyEncrypted, api_key_last4 AS ApiKeyLast4, extra_config_enc AS ExtraConfigEnc FROM platform.tenant_notification_providers WHERE tenant_id = @TenantId AND channel = @Channel AND is_active = true LIMIT 1",
++            new { TenantId = tenantId, Channel = normalizedChannel });
++
++        var encKey = !string.IsNullOrWhiteSpace(request.ApiKey)
++            ? protector.Encrypt(request.ApiKey.Trim())
++            : existing?.ApiKeyEncrypted;
++
++        if (string.IsNullOrWhiteSpace(encKey))
++            return BadRequest(new { message = "ApiKey is required when configuring a new provider." });
++
++        var last4 = !string.IsNullOrWhiteSpace(request.ApiKey)
++            ? protector.GetLast4(request.ApiKey)
++            : existing!.ApiKeyLast4;
++
++        var encExtra = request.ExtraConfig is not null
++            ? protector.Encrypt(JsonSerializer.Serialize(request.ExtraConfig))
++            : existing?.ExtraConfigEnc;
++
++        if (existing is not null)
++        {
++            await conn.ExecuteAsync(
++                """
++                UPDATE platform.tenant_notification_providers
++                SET provider_name = @ProviderName,
++                    api_key_encrypted = @ApiKeyEncrypted,
++                    api_key_last4 = @ApiKeyLast4,
++                    extra_config_enc = @ExtraConfigEnc,
++                    sender_identity = @SenderIdentity,
++                    sender_display_name = @SenderDisplayName,
++                    updated_at = NOW()
++                WHERE id = @Id
++                """,
++                new
++                {
++                    existing.Id,
++                    ProviderName = request.ProviderName.Trim().ToLowerInvariant(),
++                    ApiKeyEncrypted = encKey,
++                    ApiKeyLast4 = last4,
++                    ExtraConfigEnc = encExtra,
++                    SenderIdentity = request.SenderIdentity.Trim(),
++                    SenderDisplayName = request.SenderDisplayName?.Trim()
++                });
++        }
++        else
++        {
++            await conn.ExecuteAsync(
++                """
++                INSERT INTO platform.tenant_notification_providers
++                    (tenant_id, channel, provider_name, api_key_encrypted, api_key_last4,
++                     extra_config_enc, sender_identity, sender_display_name, is_active)
++                VALUES
++                    (@TenantId, @Channel, @ProviderName, @ApiKeyEncrypted, @ApiKeyLast4,
++                     @ExtraConfigEnc, @SenderIdentity, @SenderDisplayName, true)
++                """,
++                new
++                {
++                    TenantId = tenantId,
++                    Channel = normalizedChannel,
++                    ProviderName = request.ProviderName.Trim().ToLowerInvariant(),
++                    ApiKeyEncrypted = encKey,
++                    ApiKeyLast4 = last4,
++                    ExtraConfigEnc = encExtra,
++                    SenderIdentity = request.SenderIdentity.Trim(),
++                    SenderDisplayName = request.SenderDisplayName?.Trim()
++                });
++        }
++
++        return Ok(new { success = true, channel = normalizedChannel, maskedKey = $"••••{last4}" });
++    }
++
++    [HttpPost("tenants/{tenantId:guid}/providers/{channel}/test")]
++    public async Task<IActionResult> TestTenantProvider(
++        Guid tenantId, string channel, [FromBody] TestProviderRequest request, CancellationToken ct)
++    {
++        var normalizedChannel = NormalizeChannel(channel);
++        if (normalizedChannel is null || string.IsNullOrWhiteSpace(request.Recipient))
++            return BadRequest(new { message = "Valid channel ('Email' or 'Sms') and recipient are required." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var row = await conn.QueryFirstOrDefaultAsync<ProviderSecretRow>(
++            """
++            SELECT id AS Id, provider_name AS ProviderName, api_key_encrypted AS ApiKeyEncrypted,
++                   extra_config_enc AS ExtraConfigEnc, sender_identity AS SenderIdentity,
++                   sender_display_name AS SenderDisplayName
++            FROM platform.tenant_notification_providers
++            WHERE tenant_id = @TenantId AND channel = @Channel AND is_active = true LIMIT 1
++            """,
++            new { TenantId = tenantId, Channel = normalizedChannel });
++
++        if (row is null)
++            return NotFound(new { message = $"No active {normalizedChannel} provider configured for this tenant." });
++
++        var creds = BuildCredentials(row);
++        var result = normalizedChannel == "Email"
++            ? await dispatcher.SendDirectEmailTestAsync(creds, request.Recipient.Trim(), ct)
++            : await dispatcher.SendDirectSmsTestAsync(creds, request.Recipient.Trim(), ct);
++
++        await conn.ExecuteAsync(
++            """
++            UPDATE platform.tenant_notification_providers
++            SET last_tested_at = NOW(),
++                last_test_status = @Status,
++                last_error_message = @Error
++            WHERE id = @Id
++            """,
++            new { row.Id, Status = result.Success ? "Passed" : "Failed", Error = result.ErrorMessage });
++
++        return Ok(result);
++    }
++
++    [HttpPut("tenants/{tenantId:guid}/policy")]
++    public async Task<IActionResult> UpdateTenantPolicy(
++        Guid tenantId, [FromBody] UpdateSuperAdminTenantPolicyRequest request, CancellationToken ct)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        await conn.ExecuteAsync(
++            """
++            INSERT INTO platform.tenant_notification_policies
++                (tenant_id, superadmin_allowed_mode, allow_system_fallback, monthly_email_limit, monthly_sms_limit, updated_at)
++            VALUES
++                (@TenantId, @AllowedMode, @AllowFallback, @EmailLimit, @SmsLimit, NOW())
++            ON CONFLICT (tenant_id) DO UPDATE SET
++                superadmin_allowed_mode = EXCLUDED.superadmin_allowed_mode,
++                allow_system_fallback = EXCLUDED.allow_system_fallback,
++                monthly_email_limit = EXCLUDED.monthly_email_limit,
++                monthly_sms_limit = EXCLUDED.monthly_sms_limit,
++                updated_at = NOW()
++            """,
++            new
++            {
++                TenantId = tenantId,
++                AllowedMode = request.SuperadminAllowedMode,
++                AllowFallback = request.AllowSystemFallback,
++                EmailLimit = Math.Max(0, request.MonthlyEmailLimit),
++                SmsLimit = Math.Max(0, request.MonthlySmsLimit)
++            });
++
++        return Ok(new { success = true });
++    }
++
++    private ProviderCredentials BuildCredentials(ProviderSecretRow row)
++    {
++        var extra = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
++        if (!string.IsNullOrWhiteSpace(row.ExtraConfigEnc))
++        {
++            var json = protector.Decrypt(row.ExtraConfigEnc);
++            var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
++            if (parsed is not null) extra = new Dictionary<string, string>(parsed, StringComparer.OrdinalIgnoreCase);
++        }
++        return new ProviderCredentials(row.ProviderName, protector.Decrypt(row.ApiKeyEncrypted), row.SenderIdentity, row.SenderDisplayName, extra);
++    }
++
++    private static string? NormalizeChannel(string channel) =>
++        channel.Equals("Email", StringComparison.OrdinalIgnoreCase) ? "Email"
++        : channel.Equals("Sms", StringComparison.OrdinalIgnoreCase) ? "Sms"
++        : null;
++
++    private sealed record ExistingKeyRow(Guid Id, string ApiKeyEncrypted, string ApiKeyLast4, string? ExtraConfigEnc);
++    private sealed record ProviderSecretRow(Guid Id, string ProviderName, string ApiKeyEncrypted, string? ExtraConfigEnc, string SenderIdentity, string? SenderDisplayName);
++    private sealed record ProviderSummaryRow(Guid Id, string Channel, string ProviderName, string ApiKeyLast4, string SenderIdentity, string? SenderDisplayName, bool IsActive, DateTimeOffset? LastTestedAt, string? LastTestStatus, string? LastErrorMessage, DateTimeOffset UpdatedAt);
++    private sealed record TenantPolicyDto(string SuperadminAllowedMode, string TenantSelectedMode, bool AllowSystemFallback, int MonthlyEmailLimit, int MonthlySmsLimit, string? QuietHoursStart, string? QuietHoursEnd, string DefaultLanguage);
++    private sealed record DeliveryStatsRow(int EmailsSent30d, int SmsSent30d, int SmsSegments30d, int Failed30d);
++    private sealed record DeliveryLogRow(Guid Id, string Channel, string ProviderName, bool UsedSystemDefault, string RecipientMasked, string EventType, string Status, string? ProviderMessageId, int SmsSegments, string? ErrorCode, string? ErrorMessage, DateTimeOffset CreatedAt);
++}
++
++public record UpsertProviderRequest(
++    string ProviderName,
++    string? ApiKey,
++    string SenderIdentity,
++    string? SenderDisplayName = null,
++    Dictionary<string, string>? ExtraConfig = null);
++
++public record TestProviderRequest(string Recipient);
++
++public record UpdateSuperAdminTenantPolicyRequest(
++    string SuperadminAllowedMode,
++    bool AllowSystemFallback,
++    int MonthlyEmailLimit,
++    int MonthlySmsLimit);
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.API/Controllers/NotificationWebhooksController.cs b/src/Modules/Notifications/NGO.PMS.Notifications.API/Controllers/NotificationWebhooksController.cs
+new file mode 100644
+index 0000000..cf934c6
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.API/Controllers/NotificationWebhooksController.cs
+@@ -0,0 +1,75 @@
++using System.Text.Json;
++using Dapper;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.Extensions.Configuration;
++using Npgsql;
++
++namespace NGO.PMS.Notifications.API.Controllers;
++
++/// <summary>
++/// Receives delivery and bounce status callbacks from Brevo, Resend, and AfroMessage.
++/// </summary>
++[ApiController]
++[Route("api/v1/webhooks/notifications")]
++[AllowAnonymous]
++public class NotificationWebhooksController(IConfiguration configuration) : ControllerBase
++{
++    [HttpPost("{provider}")]
++    public async Task<IActionResult> Receive(string provider, [FromBody] JsonElement payload, CancellationToken ct)
++    {
++        string? messageId = null;
++        string? status = null;
++
++        if (provider.Equals("brevo", StringComparison.OrdinalIgnoreCase))
++        {
++            if (payload.TryGetProperty("message-id", out var mid)) messageId = mid.GetString();
++            if (payload.TryGetProperty("event", out var ev))
++            {
++                var evStr = ev.GetString()?.ToLowerInvariant();
++                status = evStr is "delivered" ? "Delivered"
++                    : evStr is "hard_bounce" or "soft_bounce" or "blocked" or "invalid_email" ? "Bounced"
++                    : null;
++            }
++        }
++        else if (provider.Equals("resend", StringComparison.OrdinalIgnoreCase))
++        {
++            if (payload.TryGetProperty("type", out var t))
++            {
++                var evStr = t.GetString()?.ToLowerInvariant();
++                status = evStr == "email.delivered" ? "Delivered"
++                    : evStr is "email.bounced" or "email.complained" ? "Bounced"
++                    : null;
++            }
++            if (payload.TryGetProperty("data", out var data) && data.TryGetProperty("email_id", out var eid))
++                messageId = eid.GetString();
++        }
++        else if (provider.Equals("afromessage", StringComparison.OrdinalIgnoreCase))
++        {
++            if (payload.TryGetProperty("message_id", out var mid)) messageId = mid.GetString();
++            if (payload.TryGetProperty("status", out var st))
++            {
++                var stStr = st.GetString()?.ToLowerInvariant();
++                status = stStr is "delivered" or "sent" ? "Delivered"
++                    : stStr is "failed" or "rejected" ? "Failed"
++                    : null;
++            }
++        }
++
++        if (!string.IsNullOrWhiteSpace(messageId) && !string.IsNullOrWhiteSpace(status))
++        {
++            var connStr = configuration.GetConnectionString("DefaultConnection");
++            await using var conn = new NpgsqlConnection(connStr);
++            await conn.ExecuteAsync(
++                """
++                UPDATE collab.notification_delivery_logs
++                SET status = @Status,
++                    delivered_at = CASE WHEN @Status = 'Delivered' THEN NOW() ELSE delivered_at END
++                WHERE provider_message_id = @MessageId
++                """,
++                new { Status = status, MessageId = messageId });
++        }
++
++        return Ok(new { received = true });
++    }
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.API/Controllers/TenantNotificationSettingsController.cs b/src/Modules/Notifications/NGO.PMS.Notifications.API/Controllers/TenantNotificationSettingsController.cs
+new file mode 100644
+index 0000000..1dd2832
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.API/Controllers/TenantNotificationSettingsController.cs
+@@ -0,0 +1,145 @@
++using Dapper;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++using Microsoft.Extensions.Configuration;
++using NGO.PMS.SharedKernel.MultiTenancy;
++using Npgsql;
++
++namespace NGO.PMS.Notifications.API.Controllers;
++
++/// <summary>
++/// Allows Tenant Organization Admins to choose Email Only / SMS Only / Both within
++/// SuperAdmin's ceiling, set quiet hours and language, and view monthly usage (never exposes API keys).
++/// </summary>
++[ApiController]
++[Route("api/v1/notifications/org-settings")]
++[Authorize]
++public class TenantNotificationSettingsController(
++    IConfiguration configuration,
++    ITenantContextAccessor tenantAccessor) : ControllerBase
++{
++    [HttpGet]
++    public async Task<IActionResult> Get(CancellationToken ct)
++    {
++        if (!Guid.TryParse(tenantAccessor.CurrentTenant?.Id, out var tenantId))
++            return BadRequest(new { message = "Tenant context not resolved." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var policy = await conn.QueryFirstOrDefaultAsync<OrgPolicyRow>(
++            """
++            SELECT superadmin_allowed_mode AS SuperadminAllowedMode,
++                   tenant_selected_mode AS TenantSelectedMode,
++                   allow_system_fallback AS AllowSystemFallback,
++                   monthly_email_limit AS MonthlyEmailLimit,
++                   monthly_sms_limit AS MonthlySmsLimit,
++                   to_char(quiet_hours_start, 'HH24:MI') AS QuietHoursStart,
++                   to_char(quiet_hours_end, 'HH24:MI') AS QuietHoursEnd,
++                   default_language AS DefaultLanguage
++            FROM platform.tenant_notification_policies
++            WHERE tenant_id = @TenantId
++            """,
++            new { TenantId = tenantId })
++            ?? new OrgPolicyRow("EmailAndSms", "EmailOnly", false, 5000, 500, null, null, "en");
++
++        var providers = (await conn.QueryAsync<ActiveProviderNameRow>(
++            """
++            SELECT channel AS Channel, provider_name AS ProviderName, last_test_status AS LastTestStatus
++            FROM platform.tenant_notification_providers
++            WHERE tenant_id = @TenantId AND is_active = true
++            """,
++            new { TenantId = tenantId })).ToList();
++
++        var usage = await conn.QueryFirstOrDefaultAsync<MonthlyUsageRow>(
++            """
++            SELECT COUNT(1) FILTER (WHERE channel = 'Email' AND status IN ('Sent', 'Delivered'))::int AS EmailsUsedThisMonth,
++                   COUNT(1) FILTER (WHERE channel = 'Sms' AND status IN ('Sent', 'Delivered'))::int AS SmsUsedThisMonth
++            FROM collab.notification_delivery_logs
++            WHERE tenant_id = @TenantId AND created_at >= date_trunc('month', NOW())
++            """,
++            new { TenantId = tenantId }) ?? new MonthlyUsageRow(0, 0);
++
++        return Ok(new
++        {
++            policy.SuperadminAllowedMode,
++            policy.TenantSelectedMode,
++            policy.AllowSystemFallback,
++            policy.MonthlyEmailLimit,
++            policy.MonthlySmsLimit,
++            policy.QuietHoursStart,
++            policy.QuietHoursEnd,
++            policy.DefaultLanguage,
++            usage.EmailsUsedThisMonth,
++            usage.SmsUsedThisMonth,
++            emailProvider = providers.FirstOrDefault(p => p.Channel == "Email")?.ProviderName,
++            smsProvider = providers.FirstOrDefault(p => p.Channel == "Sms")?.ProviderName
++        });
++    }
++
++    [HttpPut]
++    public async Task<IActionResult> Update([FromBody] UpdateOrgNotificationSettingsRequest request, CancellationToken ct)
++    {
++        if (!Guid.TryParse(tenantAccessor.CurrentTenant?.Id, out var tenantId))
++            return BadRequest(new { message = "Tenant context not resolved." });
++
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        await using var conn = new NpgsqlConnection(connStr);
++
++        var allowed = await conn.ExecuteScalarAsync<string?>(
++            "SELECT superadmin_allowed_mode FROM platform.tenant_notification_policies WHERE tenant_id = @TenantId",
++            new { TenantId = tenantId }) ?? "EmailAndSms";
++
++        if (!IsSelectionWithinCeiling(allowed, request.TenantSelectedMode))
++            return BadRequest(new { message = $"Selected mode '{request.TenantSelectedMode}' exceeds your organization's allowed channel tier ('{allowed}')." });
++
++        TimeSpan? qStart = TimeSpan.TryParse(request.QuietHoursStart, out var s) ? s : null;
++        TimeSpan? qEnd = TimeSpan.TryParse(request.QuietHoursEnd, out var e) ? e : null;
++        var lang = string.Equals(request.DefaultLanguage, "am", StringComparison.OrdinalIgnoreCase) ? "am" : "en";
++
++        await conn.ExecuteAsync(
++            """
++            INSERT INTO platform.tenant_notification_policies
++                (tenant_id, tenant_selected_mode, quiet_hours_start, quiet_hours_end, default_language, updated_at)
++            VALUES
++                (@TenantId, @SelectedMode, @QuietStart, @QuietEnd, @Lang, NOW())
++            ON CONFLICT (tenant_id) DO UPDATE SET
++                tenant_selected_mode = EXCLUDED.tenant_selected_mode,
++                quiet_hours_start = EXCLUDED.quiet_hours_start,
++                quiet_hours_end = EXCLUDED.quiet_hours_end,
++                default_language = EXCLUDED.default_language,
++                updated_at = NOW()
++            """,
++            new
++            {
++                TenantId = tenantId,
++                SelectedMode = request.TenantSelectedMode,
++                QuietStart = qStart,
++                QuietEnd = qEnd,
++                Lang = lang
++            });
++
++        return Ok(new { success = true });
++    }
++
++    private static bool IsSelectionWithinCeiling(string allowed, string selected)
++    {
++        if (selected.Equals("InAppOnly", StringComparison.OrdinalIgnoreCase)) return true;
++        if (allowed.Equals("EmailAndSms", StringComparison.OrdinalIgnoreCase)) return true;
++        if (allowed.Equals("EmailOnly", StringComparison.OrdinalIgnoreCase))
++            return selected.Equals("EmailOnly", StringComparison.OrdinalIgnoreCase);
++        if (allowed.Equals("SmsOnly", StringComparison.OrdinalIgnoreCase))
++            return selected.Equals("SmsOnly", StringComparison.OrdinalIgnoreCase);
++        return false;
++    }
++
++    private sealed record OrgPolicyRow(string SuperadminAllowedMode, string TenantSelectedMode, bool AllowSystemFallback, int MonthlyEmailLimit, int MonthlySmsLimit, string? QuietHoursStart, string? QuietHoursEnd, string DefaultLanguage);
++    private sealed record ActiveProviderNameRow(string Channel, string ProviderName, string? LastTestStatus);
++    private sealed record MonthlyUsageRow(int EmailsUsedThisMonth, int SmsUsedThisMonth);
++}
++
++public record UpdateOrgNotificationSettingsRequest(
++    string TenantSelectedMode,
++    string? QuietHoursStart = null,
++    string? QuietHoursEnd = null,
++    string DefaultLanguage = "en");
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.API/NotificationsModuleExtensions.cs b/src/Modules/Notifications/NGO.PMS.Notifications.API/NotificationsModuleExtensions.cs
+index 853098c..6d614a0 100644
+--- a/src/Modules/Notifications/NGO.PMS.Notifications.API/NotificationsModuleExtensions.cs
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.API/NotificationsModuleExtensions.cs
+@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
+ using NGO.PMS.Notifications.Application.Abstractions;
+ using NGO.PMS.Notifications.Application.Services;
+ using NGO.PMS.Notifications.Infrastructure.Persistence;
++using NGO.PMS.Notifications.Infrastructure.Providers;
++using NGO.PMS.Notifications.Infrastructure.Security;
+ using NGO.PMS.Notifications.Infrastructure.Services;
+ using NGO.PMS.SharedKernel.Outbox;
+ 
+@@ -30,9 +32,32 @@ public static class NotificationsModuleExtensions
+ 
+         services.AddScoped<INotificationsDbContext>(sp => sp.GetRequiredService<NotificationsDbContext>());
+         services.AddScoped<OutboxWriter<NotificationsDbContext>>();
+-        services.AddScoped<INotificationSender, LogNotificationSender>();
+ 
+-        // SMS Gateway: use HttpSmsSender when configured, NullSmsSender in Development
++        // AES-256-GCM Secret Vault & Typed HttpClient for multi-provider Email/SMS adapters
++        services.AddSingleton<ISecretProtector, AesGcmSecretProtector>();
++        services.AddHttpClient("NotificationProviders", client =>
++        {
++            client.Timeout = TimeSpan.FromSeconds(15);
++        });
++
++        // Email Provider Adapters (Brevo, Resend, SendGrid, SMTP)
++        services.AddScoped<IEmailProviderAdapter, BrevoEmailAdapter>();
++        services.AddScoped<IEmailProviderAdapter, ResendEmailAdapter>();
++        services.AddScoped<IEmailProviderAdapter, SendGridEmailAdapter>();
++        services.AddScoped<IEmailProviderAdapter, SmtpEmailAdapter>();
++
++        // SMS Provider Adapters (AfroMessage, GeezSMS, Ethio Telecom, Africa's Talking, Twilio)
++        services.AddScoped<ISmsProviderAdapter, AfroMessageSmsAdapter>();
++        services.AddScoped<ISmsProviderAdapter, GeezSmsAdapter>();
++        services.AddScoped<ISmsProviderAdapter, EthioTelecomSmsAdapter>();
++        services.AddScoped<ISmsProviderAdapter, AfricasTalkingSmsAdapter>();
++        services.AddScoped<ISmsProviderAdapter, TwilioSmsAdapter>();
++
++        // Routing Engine & Production Multi-Channel Sender
++        services.AddScoped<INotificationDeliveryDispatcher, NotificationRoutingEngine>();
++        services.AddScoped<INotificationSender, MultiChannelNotificationSender>();
++
++        // Legacy ISmsSender fallback compatibility
+         var smsProvider = configuration["Sms:Provider"];
+         var smsApiUrl = configuration[$"Sms:{smsProvider}:ApiUrl"];
+         if (!string.IsNullOrEmpty(smsApiUrl))
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Application/Abstractions/INotificationDeliveryDispatcher.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Application/Abstractions/INotificationDeliveryDispatcher.cs
+new file mode 100644
+index 0000000..f680942
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Application/Abstractions/INotificationDeliveryDispatcher.cs
+@@ -0,0 +1,34 @@
++namespace NGO.PMS.Notifications.Application.Abstractions;
++
++public sealed record ExternalNotificationRequest(
++    Guid? TenantId,
++    Guid? NotificationId,
++    Guid? RecipientUserId,
++    string? RecipientEmail,
++    string? RecipientPhone,
++    string EventType,
++    string Title,
++    string Body,
++    bool SendEmail,
++    bool SendSms,
++    bool IsSystemLevel = false,
++    bool IsMandatory = false,
++    bool IsUrgent = false);
++
++public sealed record DeliveryOutcome(
++    bool EmailAttempted,
++    bool EmailSent,
++    bool SmsAttempted,
++    bool SmsSent,
++    string? Note = null);
++
++/// <summary>
++/// Routes Email and SMS notifications across System Default and Per-Tenant encrypted providers
++/// with quota, channel-policy, user-preference, and quiet-hours enforcement.
++/// </summary>
++public interface INotificationDeliveryDispatcher
++{
++    Task<DeliveryOutcome> DispatchAsync(ExternalNotificationRequest request, CancellationToken ct = default);
++    Task<ProviderSendResult> SendDirectEmailTestAsync(ProviderCredentials credentials, string toEmail, CancellationToken ct = default);
++    Task<ProviderSendResult> SendDirectSmsTestAsync(ProviderCredentials credentials, string toPhone, CancellationToken ct = default);
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Application/Abstractions/ISecretProtector.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Application/Abstractions/ISecretProtector.cs
+new file mode 100644
+index 0000000..edd3c2d
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Application/Abstractions/ISecretProtector.cs
+@@ -0,0 +1,11 @@
++namespace NGO.PMS.Notifications.Application.Abstractions;
++
++/// <summary>
++/// Encrypts and decrypts high-value provider API keys using AES-256-GCM.
++/// </summary>
++public interface ISecretProtector
++{
++    string Encrypt(string plaintext);
++    string Decrypt(string ciphertext);
++    string GetLast4(string secret);
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Application/Abstractions/ProviderAdapterContracts.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Application/Abstractions/ProviderAdapterContracts.cs
+new file mode 100644
+index 0000000..82ffddc
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Application/Abstractions/ProviderAdapterContracts.cs
+@@ -0,0 +1,38 @@
++namespace NGO.PMS.Notifications.Application.Abstractions;
++
++public sealed record ProviderCredentials(
++    string ProviderName,
++    string ApiKey,
++    string SenderIdentity,
++    string? SenderDisplayName,
++    Dictionary<string, string> ExtraConfig);
++
++public sealed record ProviderSendResult(
++    bool Success,
++    string? ProviderMessageId = null,
++    int SmsSegments = 0,
++    string? ErrorCode = null,
++    string? ErrorMessage = null);
++
++public sealed record EmailDispatchMessage(
++    string ToEmail,
++    string? ToName,
++    string Subject,
++    string HtmlBody,
++    string PlainTextBody);
++
++public sealed record SmsDispatchMessage(
++    string ToPhoneE164,
++    string Body);
++
++public interface IEmailProviderAdapter
++{
++    string ProviderKey { get; }
++    Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, EmailDispatchMessage message, CancellationToken ct = default);
++}
++
++public interface ISmsProviderAdapter
++{
++    string ProviderKey { get; }
++    Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, SmsDispatchMessage message, CancellationToken ct = default);
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/BudgetExceededNotificationHandler.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/BudgetExceededNotificationHandler.cs
+index 6da38f5..c24892f 100644
+--- a/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/BudgetExceededNotificationHandler.cs
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/BudgetExceededNotificationHandler.cs
+@@ -7,16 +7,22 @@ using NGO.PMS.Notifications.Domain.Enums;
+ namespace NGO.PMS.Notifications.Application.IntegrationEventHandlers;
+ 
+ /// <summary>
+-/// Consumes BudgetExceededIntegrationEvent and creates an urgent in-app notification.
+-/// If a project manager is identified, they receive the notification directly.
+-/// Finance managers (org-wide) also receive a copy so they can take action.
++/// Consumes BudgetExceededIntegrationEvent, creates an urgent in-app notification,
++/// and dispatches Email and SMS alerts via the tenant's configured providers.
+ /// </summary>
+ public sealed class BudgetExceededNotificationHandler
+     : INotificationHandler<BudgetExceededIntegrationEvent>
+ {
+     private readonly INotificationsDbContext _db;
++    private readonly INotificationDeliveryDispatcher? _dispatcher;
+ 
+-    public BudgetExceededNotificationHandler(INotificationsDbContext db) => _db = db;
++    public BudgetExceededNotificationHandler(
++        INotificationsDbContext db,
++        INotificationDeliveryDispatcher? dispatcher = null)
++    {
++        _db = db;
++        _dispatcher = dispatcher;
++    }
+ 
+     public async Task Handle(BudgetExceededIntegrationEvent notification, CancellationToken ct)
+     {
+@@ -34,13 +40,12 @@ public sealed class BudgetExceededNotificationHandler
+             ? $"/fund-accounting/budgets?projectId={notification.ProjectId}"
+             : "/fund-accounting/budgets";
+ 
+-        // Notify the project manager if known
+         if (notification.ProjectManagerId.HasValue && notification.ProjectManagerId != Guid.Empty)
+         {
+             var pmNotif = Notification.Create(
+                 recipientUserId: notification.ProjectManagerId.Value,
+                 eventType:       "budget.exceeded",
+-                title:           "⚠ Budget Exceeded",
++                title:           "Budget Exceeded",
+                 body:            body,
+                 channel:         NotificationChannel.InApp,
+                 priority:        NotificationPriority.High,
+@@ -49,6 +54,24 @@ public sealed class BudgetExceededNotificationHandler
+                 entityType:      "BudgetLine");
+ 
+             await _db.Notifications.AddAsync(pmNotif, ct);
++            await _db.SaveChangesAsync(ct);
++
++            if (_dispatcher is not null)
++            {
++                await _dispatcher.DispatchAsync(new ExternalNotificationRequest(
++                    TenantId: notification.OrganizationId == Guid.Empty ? null : notification.OrganizationId,
++                    NotificationId: pmNotif.Id,
++                    RecipientUserId: notification.ProjectManagerId.Value,
++                    RecipientEmail: null,
++                    RecipientPhone: null,
++                    EventType: "budget.exceeded",
++                    Title: "Urgent: Budget Exceeded",
++                    Body: body,
++                    SendEmail: true,
++                    SendSms: true,
++                    IsUrgent: true), ct);
++            }
++            return;
+         }
+ 
+         await _db.SaveChangesAsync(ct);
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/MultiModuleExternalNotificationHandlers.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/MultiModuleExternalNotificationHandlers.cs
+new file mode 100644
+index 0000000..7fac3ac
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/MultiModuleExternalNotificationHandlers.cs
+@@ -0,0 +1,170 @@
++using MediatR;
++using NGO.PMS.Contracts.IntegrationEvents.Donors;
++using NGO.PMS.Contracts.IntegrationEvents.Feedback;
++using NGO.PMS.Contracts.IntegrationEvents.Identity;
++using NGO.PMS.Contracts.IntegrationEvents.Partnerships;
++using NGO.PMS.Contracts.IntegrationEvents.Planning;
++using NGO.PMS.Contracts.IntegrationEvents.Procurement;
++using NGO.PMS.Contracts.IntegrationEvents.Reporting;
++using NGO.PMS.Notifications.Application.Abstractions;
++
++namespace NGO.PMS.Notifications.Application.IntegrationEventHandlers;
++
++public sealed class FeedbackEscalatedNotificationHandler(
++    INotificationDeliveryDispatcher dispatcher) : INotificationHandler<FeedbackEscalatedIntegrationEvent>
++{
++    public Task Handle(FeedbackEscalatedIntegrationEvent e, CancellationToken ct) =>
++        dispatcher.DispatchAsync(new ExternalNotificationRequest(
++            TenantId: e.OrganizationId == Guid.Empty ? null : e.OrganizationId,
++            NotificationId: null,
++            RecipientUserId: null,
++            RecipientEmail: null,
++            RecipientPhone: null,
++            EventType: "feedback.escalated",
++            Title: "Urgent: Safeguarding / Feedback Escalated",
++            Body: $"Feedback item {e.FeedbackItemId} was escalated. Reason: {e.Reason}",
++            SendEmail: true,
++            SendSms: true,
++            IsMandatory: true,
++            IsUrgent: true), ct);
++}
++
++public sealed class RoleChangedNotificationHandler(
++    INotificationDeliveryDispatcher dispatcher) : INotificationHandler<RoleChangedIntegrationEvent>
++{
++    public Task Handle(RoleChangedIntegrationEvent e, CancellationToken ct) =>
++        dispatcher.DispatchAsync(new ExternalNotificationRequest(
++            TenantId: e.OrganizationId == Guid.Empty ? null : e.OrganizationId,
++            NotificationId: null,
++            RecipientUserId: e.UserId,
++            RecipientEmail: null,
++            RecipientPhone: null,
++            EventType: "identity.role_changed",
++            Title: "Security Alert: Role Assignment Changed",
++            Body: $"Roles {e.ChangeType}: {string.Join(", ", e.RoleNames)}. If you did not expect this, contact your administrator immediately.",
++            SendEmail: true,
++            SendSms: true,
++            IsMandatory: true,
++            IsUrgent: true), ct);
++}
++
++public sealed class PurchaseOrderApprovedNotificationHandler(
++    INotificationDeliveryDispatcher dispatcher) : INotificationHandler<PurchaseOrderApprovedIntegrationEvent>
++{
++    public Task Handle(PurchaseOrderApprovedIntegrationEvent e, CancellationToken ct) =>
++        dispatcher.DispatchAsync(new ExternalNotificationRequest(
++            TenantId: e.TenantId != Guid.Empty ? e.TenantId : (e.OrganizationId == Guid.Empty ? null : e.OrganizationId),
++            NotificationId: null,
++            RecipientUserId: null,
++            RecipientEmail: null,
++            RecipientPhone: null,
++            EventType: "procurement.po_approved",
++            Title: "Purchase Order Approved",
++            Body: $"Purchase Order {e.PurchaseOrderId} for {e.Currency} {e.TotalAmount:N2} has been approved.",
++            SendEmail: true,
++            SendSms: false), ct);
++}
++
++public sealed class PaymentApprovedNotificationHandler(
++    INotificationDeliveryDispatcher dispatcher) : INotificationHandler<PaymentApprovedIntegrationEvent>
++{
++    public Task Handle(PaymentApprovedIntegrationEvent e, CancellationToken ct) =>
++        dispatcher.DispatchAsync(new ExternalNotificationRequest(
++            TenantId: e.OrganizationId == Guid.Empty ? null : e.OrganizationId,
++            NotificationId: null,
++            RecipientUserId: null,
++            RecipientEmail: null,
++            RecipientPhone: null,
++            EventType: "procurement.payment_approved",
++            Title: "Payment Request Approved",
++            Body: $"Payment request {e.PaymentRequestId} for {e.Amount:N2} has been approved for disbursement.",
++            SendEmail: true,
++            SendSms: true,
++            IsUrgent: true), ct);
++}
++
++public sealed class DisbursementCreatedNotificationHandler(
++    INotificationDeliveryDispatcher dispatcher) : INotificationHandler<DisbursementCreatedIntegrationEvent>
++{
++    public Task Handle(DisbursementCreatedIntegrationEvent e, CancellationToken ct) =>
++        dispatcher.DispatchAsync(new ExternalNotificationRequest(
++            TenantId: e.OrganizationId == Guid.Empty ? null : e.OrganizationId,
++            NotificationId: null,
++            RecipientUserId: null,
++            RecipientEmail: null,
++            RecipientPhone: null,
++            EventType: "partnerships.disbursement_created",
++            Title: "Sub-Grantee Disbursement Initiated",
++            Body: $"Disbursement {e.DisbursementId} of {e.Currency} {e.Amount:N2} has been created.",
++            SendEmail: true,
++            SendSms: true), ct);
++}
++
++public sealed class ComplianceStatusChangedNotificationHandler(
++    INotificationDeliveryDispatcher dispatcher) : INotificationHandler<ComplianceStatusChangedIntegrationEvent>
++{
++    public Task Handle(ComplianceStatusChangedIntegrationEvent e, CancellationToken ct) =>
++        dispatcher.DispatchAsync(new ExternalNotificationRequest(
++            TenantId: e.OrganizationId == Guid.Empty ? null : e.OrganizationId,
++            NotificationId: null,
++            RecipientUserId: null,
++            RecipientEmail: null,
++            RecipientPhone: null,
++            EventType: "donors.compliance_changed",
++            Title: "Grant Compliance Status Changed",
++            Body: $"Grant {e.GrantId} compliance status changed from {e.OldStatus} to {e.NewStatus}.",
++            SendEmail: true,
++            SendSms: string.Equals(e.NewStatus, "Red", StringComparison.OrdinalIgnoreCase),
++            IsUrgent: string.Equals(e.NewStatus, "Red", StringComparison.OrdinalIgnoreCase)), ct);
++}
++
++public sealed class ReportSubmittedNotificationHandler(
++    INotificationDeliveryDispatcher dispatcher) : INotificationHandler<ReportSubmittedIntegrationEvent>
++{
++    public Task Handle(ReportSubmittedIntegrationEvent e, CancellationToken ct) =>
++        dispatcher.DispatchAsync(new ExternalNotificationRequest(
++            TenantId: e.OrganizationId == Guid.Empty ? null : e.OrganizationId,
++            NotificationId: null,
++            RecipientUserId: null,
++            RecipientEmail: null,
++            RecipientPhone: null,
++            EventType: "reporting.submitted",
++            Title: $"{e.ReportType} Report Submitted",
++            Body: $"A {e.ReportType} report ({e.ReportId}) has been submitted for review.",
++            SendEmail: true,
++            SendSms: false), ct);
++}
++
++public sealed class ReportApprovedNotificationHandler(
++    INotificationDeliveryDispatcher dispatcher) : INotificationHandler<ReportApprovedIntegrationEvent>
++{
++    public Task Handle(ReportApprovedIntegrationEvent e, CancellationToken ct) =>
++        dispatcher.DispatchAsync(new ExternalNotificationRequest(
++            TenantId: e.OrganizationId == Guid.Empty ? null : e.OrganizationId,
++            NotificationId: null,
++            RecipientUserId: e.ApprovedBy == Guid.Empty ? null : e.ApprovedBy,
++            RecipientEmail: null,
++            RecipientPhone: null,
++            EventType: "reporting.approved",
++            Title: "Report Approved",
++            Body: $"Report {e.ReportId} has received final approval.",
++            SendEmail: true,
++            SendSms: false), ct);
++}
++
++public sealed class AnnualPlanApprovedNotificationHandler(
++    INotificationDeliveryDispatcher dispatcher) : INotificationHandler<AnnualPlanApprovedIntegrationEvent>
++{
++    public Task Handle(AnnualPlanApprovedIntegrationEvent e, CancellationToken ct) =>
++        dispatcher.DispatchAsync(new ExternalNotificationRequest(
++            TenantId: e.OrganizationId == Guid.Empty ? null : e.OrganizationId,
++            NotificationId: null,
++            RecipientUserId: null,
++            RecipientEmail: null,
++            RecipientPhone: null,
++            EventType: "planning.annual_plan_approved",
++            Title: $"FY{e.FiscalYear} Annual Plan Approved",
++            Body: $"Annual Plan {e.PlanId} for fiscal year {e.FiscalYear} has been approved.",
++            SendEmail: true,
++            SendSms: false), ct);
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/NGO.PMS.Notifications.Infrastructure.csproj b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/NGO.PMS.Notifications.Infrastructure.csproj
+index 852948f..d814919 100644
+--- a/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/NGO.PMS.Notifications.Infrastructure.csproj
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/NGO.PMS.Notifications.Infrastructure.csproj
+@@ -7,6 +7,7 @@
+   <ItemGroup>
+     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="$(EFCoreVersion)" />
+     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="$(NpgsqlEFCoreVersion)" />
++    <PackageReference Include="Dapper" Version="$(DapperVersion)" />
+   </ItemGroup>
+ 
+ </Project>
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Providers/EmailProviderAdapters.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Providers/EmailProviderAdapters.cs
+new file mode 100644
+index 0000000..307f8c0
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Providers/EmailProviderAdapters.cs
+@@ -0,0 +1,185 @@
++using System.Net;
++using System.Net.Http.Headers;
++using System.Net.Mail;
++using System.Text;
++using System.Text.Json;
++using NGO.PMS.Notifications.Application.Abstractions;
++
++namespace NGO.PMS.Notifications.Infrastructure.Providers;
++
++public sealed class BrevoEmailAdapter(IHttpClientFactory httpClientFactory) : IEmailProviderAdapter
++{
++    public string ProviderKey => "brevo";
++
++    public async Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, EmailDispatchMessage message, CancellationToken ct = default)
++    {
++        try
++        {
++            var client = httpClientFactory.CreateClient("NotificationProviders");
++            using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.brevo.com/v3/smtp/email");
++            req.Headers.Add("api-key", credentials.ApiKey);
++            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
++
++            var payload = new
++            {
++                sender = new { name = credentials.SenderDisplayName ?? "EthelPMS", email = credentials.SenderIdentity },
++                to = new[] { new { email = message.ToEmail, name = message.ToName ?? message.ToEmail } },
++                subject = message.Subject,
++                htmlContent = message.HtmlBody,
++                textContent = message.PlainTextBody
++            };
++            req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
++
++            using var resp = await client.SendAsync(req, ct);
++            var body = await resp.Content.ReadAsStringAsync(ct);
++            if (!resp.IsSuccessStatusCode)
++                return new ProviderSendResult(false, ErrorCode: ((int)resp.StatusCode).ToString(), ErrorMessage: body);
++
++            string? messageId = null;
++            try
++            {
++                using var doc = JsonDocument.Parse(body);
++                if (doc.RootElement.TryGetProperty("messageId", out var mid))
++                    messageId = mid.GetString();
++            }
++            catch { }
++
++            return new ProviderSendResult(true, ProviderMessageId: messageId);
++        }
++        catch (Exception ex)
++        {
++            return new ProviderSendResult(false, ErrorCode: "BREVO_EXCEPTION", ErrorMessage: ex.Message);
++        }
++    }
++}
++
++public sealed class ResendEmailAdapter(IHttpClientFactory httpClientFactory) : IEmailProviderAdapter
++{
++    public string ProviderKey => "resend";
++
++    public async Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, EmailDispatchMessage message, CancellationToken ct = default)
++    {
++        try
++        {
++            var client = httpClientFactory.CreateClient("NotificationProviders");
++            using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.resend.com/emails");
++            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.ApiKey);
++
++            var from = string.IsNullOrWhiteSpace(credentials.SenderDisplayName)
++                ? credentials.SenderIdentity
++                : $"{credentials.SenderDisplayName} <{credentials.SenderIdentity}>";
++
++            var payload = new
++            {
++                from,
++                to = new[] { message.ToEmail },
++                subject = message.Subject,
++                html = message.HtmlBody,
++                text = message.PlainTextBody
++            };
++            req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
++
++            using var resp = await client.SendAsync(req, ct);
++            var body = await resp.Content.ReadAsStringAsync(ct);
++            if (!resp.IsSuccessStatusCode)
++                return new ProviderSendResult(false, ErrorCode: ((int)resp.StatusCode).ToString(), ErrorMessage: body);
++
++            string? messageId = null;
++            try
++            {
++                using var doc = JsonDocument.Parse(body);
++                if (doc.RootElement.TryGetProperty("id", out var idEl))
++                    messageId = idEl.GetString();
++            }
++            catch { }
++
++            return new ProviderSendResult(true, ProviderMessageId: messageId);
++        }
++        catch (Exception ex)
++        {
++            return new ProviderSendResult(false, ErrorCode: "RESEND_EXCEPTION", ErrorMessage: ex.Message);
++        }
++    }
++}
++
++public sealed class SendGridEmailAdapter(IHttpClientFactory httpClientFactory) : IEmailProviderAdapter
++{
++    public string ProviderKey => "sendgrid";
++
++    public async Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, EmailDispatchMessage message, CancellationToken ct = default)
++    {
++        try
++        {
++            var client = httpClientFactory.CreateClient("NotificationProviders");
++            using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.sendgrid.com/v3/mail/send");
++            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.ApiKey);
++
++            var payload = new
++            {
++                personalizations = new[] { new { to = new[] { new { email = message.ToEmail, name = message.ToName ?? message.ToEmail } } } },
++                from = new { email = credentials.SenderIdentity, name = credentials.SenderDisplayName ?? "EthelPMS" },
++                subject = message.Subject,
++                content = new[]
++                {
++                    new { type = "text/plain", value = message.PlainTextBody },
++                    new { type = "text/html", value = message.HtmlBody }
++                }
++            };
++            req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
++
++            using var resp = await client.SendAsync(req, ct);
++            if (!resp.IsSuccessStatusCode)
++            {
++                var body = await resp.Content.ReadAsStringAsync(ct);
++                return new ProviderSendResult(false, ErrorCode: ((int)resp.StatusCode).ToString(), ErrorMessage: body);
++            }
++
++            var msgId = resp.Headers.TryGetValues("X-Message-Id", out var vals) ? vals.FirstOrDefault() : null;
++            return new ProviderSendResult(true, ProviderMessageId: msgId);
++        }
++        catch (Exception ex)
++        {
++            return new ProviderSendResult(false, ErrorCode: "SENDGRID_EXCEPTION", ErrorMessage: ex.Message);
++        }
++    }
++}
++
++public sealed class SmtpEmailAdapter : IEmailProviderAdapter
++{
++    public string ProviderKey => "smtp";
++
++    public async Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, EmailDispatchMessage message, CancellationToken ct = default)
++    {
++        try
++        {
++            var host = credentials.ExtraConfig.GetValueOrDefault("smtpHost");
++            if (string.IsNullOrWhiteSpace(host))
++                return new ProviderSendResult(false, ErrorCode: "SMTP_CONFIG", ErrorMessage: "smtpHost is required in extraConfig.");
++
++            var port = int.TryParse(credentials.ExtraConfig.GetValueOrDefault("smtpPort"), out var p) ? p : 587;
++            var username = credentials.ExtraConfig.GetValueOrDefault("smtpUsername") ?? credentials.SenderIdentity;
++
++            using var smtp = new SmtpClient(host, port)
++            {
++                EnableSsl = true,
++                Credentials = new NetworkCredential(username, credentials.ApiKey)
++            };
++
++            using var mail = new MailMessage
++            {
++                From = new MailAddress(credentials.SenderIdentity, credentials.SenderDisplayName ?? "EthelPMS"),
++                Subject = message.Subject,
++                Body = message.HtmlBody,
++                IsBodyHtml = true
++            };
++            mail.To.Add(new MailAddress(message.ToEmail, message.ToName ?? message.ToEmail));
++
++            await smtp.SendMailAsync(mail, ct);
++            return new ProviderSendResult(true, ProviderMessageId: Guid.NewGuid().ToString("N"));
++        }
++        catch (Exception ex)
++        {
++            return new ProviderSendResult(false, ErrorCode: "SMTP_EXCEPTION", ErrorMessage: ex.Message);
++        }
++    }
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Providers/SmsProviderAdapters.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Providers/SmsProviderAdapters.cs
+new file mode 100644
+index 0000000..41de807
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Providers/SmsProviderAdapters.cs
+@@ -0,0 +1,213 @@
++using System.Net.Http.Headers;
++using System.Text;
++using System.Text.Json;
++using NGO.PMS.Notifications.Application.Abstractions;
++using NGO.PMS.Notifications.Infrastructure.Services;
++
++namespace NGO.PMS.Notifications.Infrastructure.Providers;
++
++public sealed class AfroMessageSmsAdapter(IHttpClientFactory httpClientFactory) : ISmsProviderAdapter
++{
++    public string ProviderKey => "afromessage";
++
++    public async Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, SmsDispatchMessage message, CancellationToken ct = default)
++    {
++        try
++        {
++            var segments = PhoneAndTextUtilities.CalculateSmsSegments(message.Body);
++            var client = httpClientFactory.CreateClient("NotificationProviders");
++            using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.afromessage.com/api/send");
++            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.ApiKey);
++
++            var payload = new Dictionary<string, object?>
++            {
++                ["to"] = message.ToPhoneE164,
++                ["message"] = message.Body,
++                ["sender"] = credentials.SenderIdentity
++            };
++            if (credentials.ExtraConfig.TryGetValue("identifierId", out var idFrom) && !string.IsNullOrWhiteSpace(idFrom))
++                payload["from"] = idFrom;
++            if (credentials.ExtraConfig.TryGetValue("callbackUrl", out var cb) && !string.IsNullOrWhiteSpace(cb))
++                payload["callback"] = cb;
++
++            req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
++            using var resp = await client.SendAsync(req, ct);
++            var body = await resp.Content.ReadAsStringAsync(ct);
++
++            if (!resp.IsSuccessStatusCode)
++                return new ProviderSendResult(false, SmsSegments: segments, ErrorCode: ((int)resp.StatusCode).ToString(), ErrorMessage: body);
++
++            string? msgId = null;
++            try
++            {
++                using var doc = JsonDocument.Parse(body);
++                if (doc.RootElement.TryGetProperty("response", out var r) && r.TryGetProperty("message_id", out var mid))
++                    msgId = mid.GetString();
++            }
++            catch { }
++
++            return new ProviderSendResult(true, ProviderMessageId: msgId, SmsSegments: segments);
++        }
++        catch (Exception ex)
++        {
++            return new ProviderSendResult(false, ErrorCode: "AFROMESSAGE_EXCEPTION", ErrorMessage: ex.Message);
++        }
++    }
++}
++
++public sealed class GeezSmsAdapter(IHttpClientFactory httpClientFactory) : ISmsProviderAdapter
++{
++    public string ProviderKey => "geezsms";
++
++    public async Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, SmsDispatchMessage message, CancellationToken ct = default)
++    {
++        try
++        {
++            var segments = PhoneAndTextUtilities.CalculateSmsSegments(message.Body);
++            var client = httpClientFactory.CreateClient("NotificationProviders");
++            using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.geezsms.com/api/v1/sms/send");
++            req.Content = new FormUrlEncodedContent(new Dictionary<string, string>
++            {
++                ["token"] = credentials.ApiKey,
++                ["phone"] = message.ToPhoneE164,
++                ["msg"] = message.Body,
++                ["shortcode_id"] = credentials.SenderIdentity
++            });
++
++            using var resp = await client.SendAsync(req, ct);
++            var body = await resp.Content.ReadAsStringAsync(ct);
++            if (!resp.IsSuccessStatusCode)
++                return new ProviderSendResult(false, SmsSegments: segments, ErrorCode: ((int)resp.StatusCode).ToString(), ErrorMessage: body);
++
++            return new ProviderSendResult(true, ProviderMessageId: Guid.NewGuid().ToString("N"), SmsSegments: segments);
++        }
++        catch (Exception ex)
++        {
++            return new ProviderSendResult(false, ErrorCode: "GEEZSMS_EXCEPTION", ErrorMessage: ex.Message);
++        }
++    }
++}
++
++public sealed class EthioTelecomSmsAdapter(IHttpClientFactory httpClientFactory) : ISmsProviderAdapter
++{
++    public string ProviderKey => "ethiotelecom";
++
++    public async Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, SmsDispatchMessage message, CancellationToken ct = default)
++    {
++        try
++        {
++            var segments = PhoneAndTextUtilities.CalculateSmsSegments(message.Body);
++            var baseUrl = credentials.ExtraConfig.GetValueOrDefault("baseUrl");
++            if (string.IsNullOrWhiteSpace(baseUrl))
++                return new ProviderSendResult(false, SmsSegments: segments, ErrorCode: "ETHIOTELECOM_CONFIG", ErrorMessage: "baseUrl is required in extraConfig.");
++
++            var client = httpClientFactory.CreateClient("NotificationProviders");
++            using var req = new HttpRequestMessage(HttpMethod.Post, baseUrl);
++            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.ApiKey);
++            var payload = new { to = message.ToPhoneE164, message = message.Body, sender = credentials.SenderIdentity };
++            req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
++
++            using var resp = await client.SendAsync(req, ct);
++            var body = await resp.Content.ReadAsStringAsync(ct);
++            if (!resp.IsSuccessStatusCode)
++                return new ProviderSendResult(false, SmsSegments: segments, ErrorCode: ((int)resp.StatusCode).ToString(), ErrorMessage: body);
++
++            return new ProviderSendResult(true, ProviderMessageId: Guid.NewGuid().ToString("N"), SmsSegments: segments);
++        }
++        catch (Exception ex)
++        {
++            return new ProviderSendResult(false, ErrorCode: "ETHIOTELECOM_EXCEPTION", ErrorMessage: ex.Message);
++        }
++    }
++}
++
++public sealed class AfricasTalkingSmsAdapter(IHttpClientFactory httpClientFactory) : ISmsProviderAdapter
++{
++    public string ProviderKey => "africastalking";
++
++    public async Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, SmsDispatchMessage message, CancellationToken ct = default)
++    {
++        try
++        {
++            var segments = PhoneAndTextUtilities.CalculateSmsSegments(message.Body);
++            var username = credentials.ExtraConfig.GetValueOrDefault("username") ?? "sandbox";
++            var endpoint = string.Equals(username, "sandbox", StringComparison.OrdinalIgnoreCase)
++                ? "https://api.sandbox.africastalking.com/version1/messaging"
++                : "https://api.africastalking.com/version1/messaging";
++
++            var client = httpClientFactory.CreateClient("NotificationProviders");
++            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
++            req.Headers.Add("apiKey", credentials.ApiKey);
++            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
++
++            var form = new Dictionary<string, string>
++            {
++                ["username"] = username,
++                ["to"] = message.ToPhoneE164,
++                ["message"] = message.Body
++            };
++            if (!string.IsNullOrWhiteSpace(credentials.SenderIdentity))
++                form["from"] = credentials.SenderIdentity;
++
++            req.Content = new FormUrlEncodedContent(form);
++            using var resp = await client.SendAsync(req, ct);
++            var body = await resp.Content.ReadAsStringAsync(ct);
++            if (!resp.IsSuccessStatusCode)
++                return new ProviderSendResult(false, SmsSegments: segments, ErrorCode: ((int)resp.StatusCode).ToString(), ErrorMessage: body);
++
++            return new ProviderSendResult(true, ProviderMessageId: Guid.NewGuid().ToString("N"), SmsSegments: segments);
++        }
++        catch (Exception ex)
++        {
++            return new ProviderSendResult(false, ErrorCode: "AFRICASTALKING_EXCEPTION", ErrorMessage: ex.Message);
++        }
++    }
++}
++
++public sealed class TwilioSmsAdapter(IHttpClientFactory httpClientFactory) : ISmsProviderAdapter
++{
++    public string ProviderKey => "twilio";
++
++    public async Task<ProviderSendResult> SendAsync(ProviderCredentials credentials, SmsDispatchMessage message, CancellationToken ct = default)
++    {
++        try
++        {
++            var segments = PhoneAndTextUtilities.CalculateSmsSegments(message.Body);
++            var accountSid = credentials.ExtraConfig.GetValueOrDefault("accountSid");
++            if (string.IsNullOrWhiteSpace(accountSid))
++                return new ProviderSendResult(false, SmsSegments: segments, ErrorCode: "TWILIO_CONFIG", ErrorMessage: "accountSid is required in extraConfig.");
++
++            var client = httpClientFactory.CreateClient("NotificationProviders");
++            var url = $"https://api.twilio.com/2010-04-01/Accounts/{accountSid}/Messages.json";
++            using var req = new HttpRequestMessage(HttpMethod.Post, url);
++            var auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{accountSid}:{credentials.ApiKey}"));
++            req.Headers.Authorization = new AuthenticationHeaderValue("Basic", auth);
++
++            req.Content = new FormUrlEncodedContent(new Dictionary<string, string>
++            {
++                ["To"] = message.ToPhoneE164,
++                ["From"] = credentials.SenderIdentity,
++                ["Body"] = message.Body
++            });
++
++            using var resp = await client.SendAsync(req, ct);
++            var body = await resp.Content.ReadAsStringAsync(ct);
++            if (!resp.IsSuccessStatusCode)
++                return new ProviderSendResult(false, SmsSegments: segments, ErrorCode: ((int)resp.StatusCode).ToString(), ErrorMessage: body);
++
++            string? sid = null;
++            try
++            {
++                using var doc = JsonDocument.Parse(body);
++                if (doc.RootElement.TryGetProperty("sid", out var s)) sid = s.GetString();
++            }
++            catch { }
++
++            return new ProviderSendResult(true, ProviderMessageId: sid, SmsSegments: segments);
++        }
++        catch (Exception ex)
++        {
++            return new ProviderSendResult(false, ErrorCode: "TWILIO_EXCEPTION", ErrorMessage: ex.Message);
++        }
++    }
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Security/AesGcmSecretProtector.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Security/AesGcmSecretProtector.cs
+new file mode 100644
+index 0000000..36d6a9f
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Security/AesGcmSecretProtector.cs
+@@ -0,0 +1,77 @@
++using System.Security.Cryptography;
++using System.Text;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Logging;
++using NGO.PMS.Notifications.Application.Abstractions;
++
++namespace NGO.PMS.Notifications.Infrastructure.Security;
++
++/// <summary>
++/// AES-256-GCM envelope encryption for provider API keys and secrets at rest.
++/// </summary>
++public sealed class AesGcmSecretProtector : ISecretProtector
++{
++    private readonly byte[] _masterKey;
++
++    public AesGcmSecretProtector(IConfiguration configuration, ILogger<AesGcmSecretProtector> logger)
++    {
++        var rawKey = configuration["NotificationVault:MasterKey"];
++        if (string.IsNullOrWhiteSpace(rawKey))
++        {
++            rawKey = configuration["JwtSettings:SecretKey"] ?? "EthelPMS-Dev-Fallback-Vault-Key-Change-In-Production";
++            logger.LogWarning("NotificationVault:MasterKey is not configured; deriving vault key from fallback secret.");
++        }
++
++        _masterKey = SHA256.HashData(Encoding.UTF8.GetBytes(rawKey));
++    }
++
++    public string Encrypt(string plaintext)
++    {
++        if (string.IsNullOrEmpty(plaintext))
++            return string.Empty;
++
++        var nonce = RandomNumberGenerator.GetBytes(12);
++        var plainBytes = Encoding.UTF8.GetBytes(plaintext);
++        var cipherBytes = new byte[plainBytes.Length];
++        var tag = new byte[16];
++
++        using var aes = new AesGcm(_masterKey, 16);
++        aes.Encrypt(nonce, plainBytes, cipherBytes, tag);
++
++        var combined = new byte[12 + 16 + cipherBytes.Length];
++        Buffer.BlockCopy(nonce, 0, combined, 0, 12);
++        Buffer.BlockCopy(tag, 0, combined, 12, 16);
++        Buffer.BlockCopy(cipherBytes, 0, combined, 28, cipherBytes.Length);
++        return "v1:" + Convert.ToBase64String(combined);
++    }
++
++    public string Decrypt(string ciphertext)
++    {
++        if (string.IsNullOrWhiteSpace(ciphertext))
++            return string.Empty;
++
++        var payload = ciphertext.StartsWith("v1:", StringComparison.Ordinal)
++            ? ciphertext[3..]
++            : ciphertext;
++
++        var combined = Convert.FromBase64String(payload);
++        if (combined.Length < 28)
++            throw new CryptographicException("Encrypted secret payload is corrupted.");
++
++        var nonce = combined[..12];
++        var tag = combined[12..28];
++        var cipherBytes = combined[28..];
++        var plainBytes = new byte[cipherBytes.Length];
++
++        using var aes = new AesGcm(_masterKey, 16);
++        aes.Decrypt(nonce, cipherBytes, tag, plainBytes);
++        return Encoding.UTF8.GetString(plainBytes);
++    }
++
++    public string GetLast4(string secret)
++    {
++        if (string.IsNullOrWhiteSpace(secret)) return "****";
++        var trimmed = secret.Trim();
++        return trimmed.Length <= 4 ? "****" : trimmed[^4..];
++    }
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Services/MultiChannelNotificationSender.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Services/MultiChannelNotificationSender.cs
+new file mode 100644
+index 0000000..4877527
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Services/MultiChannelNotificationSender.cs
+@@ -0,0 +1,32 @@
++using NGO.PMS.Notifications.Application.Abstractions;
++using NGO.PMS.Notifications.Domain.Entities;
++using NGO.PMS.Notifications.Domain.Enums;
++
++namespace NGO.PMS.Notifications.Infrastructure.Services;
++
++/// <summary>
++/// Production INotificationSender replacing LogNotificationSender stub.
++/// Routes Email and SMS channels through NotificationRoutingEngine.
++/// </summary>
++public sealed class MultiChannelNotificationSender(
++    INotificationDeliveryDispatcher dispatcher) : INotificationSender
++{
++    public async Task SendAsync(Notification notification, CancellationToken ct = default)
++    {
++        if (notification.Channel == NotificationChannel.InApp)
++            return;
++
++        await dispatcher.DispatchAsync(new ExternalNotificationRequest(
++            TenantId: notification.TenantId == Guid.Empty ? null : notification.TenantId,
++            NotificationId: notification.Id,
++            RecipientUserId: notification.RecipientUserId,
++            RecipientEmail: null,
++            RecipientPhone: null,
++            EventType: notification.EventType,
++            Title: notification.Title,
++            Body: notification.Body,
++            SendEmail: notification.Channel == NotificationChannel.Email,
++            SendSms: notification.Channel == NotificationChannel.Sms,
++            IsUrgent: notification.Priority >= NotificationPriority.High), ct);
++    }
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Services/NotificationRoutingEngine.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Services/NotificationRoutingEngine.cs
+new file mode 100644
+index 0000000..e66f226
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Services/NotificationRoutingEngine.cs
+@@ -0,0 +1,354 @@
++using System.Text.Json;
++using Dapper;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Logging;
++using NGO.PMS.Notifications.Application.Abstractions;
++using Npgsql;
++
++namespace NGO.PMS.Notifications.Infrastructure.Services;
++
++/// <summary>
++/// Resolves System Default vs Per-Tenant encrypted providers, enforces channel ceilings,
++/// tenant selections, monthly quotas, quiet hours, and writes delivery audit logs.
++/// </summary>
++public sealed class NotificationRoutingEngine(
++    IConfiguration configuration,
++    ISecretProtector protector,
++    IEnumerable<IEmailProviderAdapter> emailAdapters,
++    IEnumerable<ISmsProviderAdapter> smsAdapters,
++    ILogger<NotificationRoutingEngine> logger) : INotificationDeliveryDispatcher
++{
++    public async Task<DeliveryOutcome> DispatchAsync(ExternalNotificationRequest request, CancellationToken ct = default)
++    {
++        var connStr = configuration.GetConnectionString("DefaultConnection");
++        if (string.IsNullOrWhiteSpace(connStr))
++            return new DeliveryOutcome(false, false, false, false, "No database connection.");
++
++        await using var conn = new NpgsqlConnection(connStr);
++
++        // Resolve recipient email/phone from identity.users if only RecipientUserId was provided
++        var targetEmail = request.RecipientEmail;
++        var targetPhone = request.RecipientPhone;
++        string? targetName = null;
++
++        if (request.RecipientUserId.HasValue && (string.IsNullOrWhiteSpace(targetEmail) || string.IsNullOrWhiteSpace(targetPhone)))
++        {
++            var userRow = await conn.QueryFirstOrDefaultAsync<UserContactRow>(
++                "SELECT email AS Email, first_name AS FirstName, last_name AS LastName FROM identity.users WHERE id = @Id AND is_deleted = false",
++                new { Id = request.RecipientUserId.Value });
++            if (userRow is not null)
++            {
++                targetEmail ??= userRow.Email;
++                targetName = $"{userRow.FirstName} {userRow.LastName}".Trim();
++            }
++        }
++
++        // Load tenant policy & user preference for tenant-scoped events
++        TenantPolicyRow? policy = null;
++        if (!request.IsSystemLevel && request.TenantId.HasValue)
++        {
++            policy = await conn.QueryFirstOrDefaultAsync<TenantPolicyRow>(
++                """
++                SELECT superadmin_allowed_mode AS SuperadminAllowedMode,
++                       tenant_selected_mode AS TenantSelectedMode,
++                       allow_system_fallback AS AllowSystemFallback,
++                       monthly_email_limit AS MonthlyEmailLimit,
++                       monthly_sms_limit AS MonthlySmsLimit,
++                       quiet_hours_start AS QuietHoursStart,
++                       quiet_hours_end AS QuietHoursEnd
++                FROM platform.tenant_notification_policies
++                WHERE tenant_id = @TenantId
++                """,
++                new { TenantId = request.TenantId.Value });
++        }
++
++        var canEmail = request.SendEmail && !string.IsNullOrWhiteSpace(targetEmail);
++        var canSms = request.SendSms && !string.IsNullOrWhiteSpace(targetPhone);
++
++        if (!request.IsSystemLevel && policy is not null)
++        {
++            canEmail = canEmail
++                && ModeAllowsEmail(policy.SuperadminAllowedMode)
++                && ModeAllowsEmail(policy.TenantSelectedMode);
++
++            canSms = canSms
++                && ModeAllowsSms(policy.SuperadminAllowedMode)
++                && ModeAllowsSms(policy.TenantSelectedMode);
++
++            // Quiet hours: defer/skip non-urgent SMS
++            if (canSms && !request.IsUrgent && !request.IsMandatory && IsWithinQuietHours(policy.QuietHoursStart, policy.QuietHoursEnd))
++            {
++                await LogDeliveryAsync(conn, request, "Sms", "policy", false, PhoneAndTextUtilities.MaskPhone(targetPhone!), "Skipped", null, 0, "QUIET_HOURS", "Non-urgent SMS suppressed during tenant quiet hours.");
++                canSms = false;
++            }
++        }
++
++        // Intersect user preferences (unless mandatory security/safeguarding event)
++        if (!request.IsSystemLevel && !request.IsMandatory && request.RecipientUserId.HasValue)
++        {
++            var pref = await conn.QueryFirstOrDefaultAsync<UserPrefRow>(
++                """
++                SELECT email_enabled AS EmailEnabled, sms_enabled AS SmsEnabled
++                FROM collab.user_notification_preferences
++                WHERE user_id = @UserId AND event_type = @EventType AND is_deleted = false
++                LIMIT 1
++                """,
++                new { UserId = request.RecipientUserId.Value, request.EventType });
++
++            if (pref is not null)
++            {
++                if (!pref.EmailEnabled) canEmail = false;
++                if (!pref.SmsEnabled) canSms = false;
++            }
++        }
++
++        bool emailAttempted = false, emailSent = false;
++        bool smsAttempted = false, smsSent = false;
++
++        // ── EMAIL DISPATCH ──
++        if (canEmail)
++        {
++            if (policy is not null && await HasExceededMonthlyQuotaAsync(conn, request.TenantId, "Email", policy.MonthlyEmailLimit))
++            {
++                await LogDeliveryAsync(conn, request, "Email", "quota", false, PhoneAndTextUtilities.MaskEmail(targetEmail!), "Skipped", null, 0, "QUOTA_EXCEEDED", "Monthly tenant email quota reached.");
++            }
++            else
++            {
++                var (creds, usedSystem) = await ResolveCredentialsAsync(conn, request.TenantId, "Email", request.IsSystemLevel, policy?.AllowSystemFallback ?? false);
++                if (creds is null)
++                {
++                    await LogDeliveryAsync(conn, request, "Email", "none", false, PhoneAndTextUtilities.MaskEmail(targetEmail!), "Skipped", null, 0, "SKIPPED_NO_PROVIDER", "No active email provider configured.");
++                }
++                else
++                {
++                    emailAttempted = true;
++                    var msg = new EmailDispatchMessage(
++                        targetEmail!,
++                        targetName,
++                        request.Title,
++                        PhoneAndTextUtilities.BuildSimpleEmailHtml(request.Title, request.Body),
++                        request.Body);
++
++                    var result = await SendDirectEmailInternalAsync(creds, msg, ct);
++                    emailSent = result.Success;
++                    await LogDeliveryAsync(conn, request, "Email", creds.ProviderName, usedSystem,
++                        PhoneAndTextUtilities.MaskEmail(targetEmail!),
++                        result.Success ? "Sent" : "Failed",
++                        result.ProviderMessageId, 0, result.ErrorCode, result.ErrorMessage);
++                }
++            }
++        }
++
++        // ── SMS DISPATCH ──
++        if (canSms)
++        {
++            var e164 = PhoneAndTextUtilities.NormalizeToE164(targetPhone);
++            if (e164 is null)
++            {
++                await LogDeliveryAsync(conn, request, "Sms", "validator", false, PhoneAndTextUtilities.MaskPhone(targetPhone!), "Skipped", null, 0, "INVALID_PHONE", "Phone number could not be normalized to E.164.");
++            }
++            else if (policy is not null && await HasExceededMonthlyQuotaAsync(conn, request.TenantId, "Sms", policy.MonthlySmsLimit))
++            {
++                await LogDeliveryAsync(conn, request, "Sms", "quota", false, PhoneAndTextUtilities.MaskPhone(e164), "Skipped", null, 0, "QUOTA_EXCEEDED", "Monthly tenant SMS quota reached.");
++            }
++            else
++            {
++                var (creds, usedSystem) = await ResolveCredentialsAsync(conn, request.TenantId, "Sms", request.IsSystemLevel, policy?.AllowSystemFallback ?? false);
++                if (creds is null)
++                {
++                    await LogDeliveryAsync(conn, request, "Sms", "none", false, PhoneAndTextUtilities.MaskPhone(e164), "Skipped", null, 0, "SKIPPED_NO_PROVIDER", "No active SMS provider configured.");
++                }
++                else
++                {
++                    smsAttempted = true;
++                    var smsBody = $"{request.Title}: {request.Body}";
++                    var result = await SendDirectSmsInternalAsync(creds, new SmsDispatchMessage(e164, smsBody), ct);
++                    smsSent = result.Success;
++                    await LogDeliveryAsync(conn, request, "Sms", creds.ProviderName, usedSystem,
++                        PhoneAndTextUtilities.MaskPhone(e164),
++                        result.Success ? "Sent" : "Failed",
++                        result.ProviderMessageId, result.SmsSegments, result.ErrorCode, result.ErrorMessage);
++                }
++            }
++        }
++
++        return new DeliveryOutcome(emailAttempted, emailSent, smsAttempted, smsSent);
++    }
++
++    public Task<ProviderSendResult> SendDirectEmailTestAsync(ProviderCredentials credentials, string toEmail, CancellationToken ct = default)
++    {
++        var msg = new EmailDispatchMessage(
++            toEmail,
++            "SuperAdmin Test",
++            "EthelPMS Notification Provider Test",
++            PhoneAndTextUtilities.BuildSimpleEmailHtml("Provider Connection Verified", $"Your {credentials.ProviderName} email provider is configured and delivering properly."),
++            $"Your {credentials.ProviderName} email provider is configured and delivering properly.");
++        return SendDirectEmailInternalAsync(credentials, msg, ct);
++    }
++
++    public Task<ProviderSendResult> SendDirectSmsTestAsync(ProviderCredentials credentials, string toPhone, CancellationToken ct = default)
++    {
++        var e164 = PhoneAndTextUtilities.NormalizeToE164(toPhone);
++        if (e164 is null)
++            return Task.FromResult(new ProviderSendResult(false, ErrorCode: "INVALID_PHONE", ErrorMessage: "Invalid phone number format. Use +2519... or 09..."));
++
++        return SendDirectSmsInternalAsync(credentials, new SmsDispatchMessage(e164, $"EthelPMS Test: {credentials.ProviderName} SMS gateway is active."), ct);
++    }
++
++    private async Task<ProviderSendResult> SendDirectEmailInternalAsync(ProviderCredentials creds, EmailDispatchMessage msg, CancellationToken ct)
++    {
++        var adapter = emailAdapters.FirstOrDefault(a => a.ProviderKey.Equals(creds.ProviderName, StringComparison.OrdinalIgnoreCase));
++        if (adapter is null)
++            return new ProviderSendResult(false, ErrorCode: "UNSUPPORTED_PROVIDER", ErrorMessage: $"Unsupported email provider '{creds.ProviderName}'.");
++        return await adapter.SendAsync(creds, msg, ct);
++    }
++
++    private async Task<ProviderSendResult> SendDirectSmsInternalAsync(ProviderCredentials creds, SmsDispatchMessage msg, CancellationToken ct)
++    {
++        var adapter = smsAdapters.FirstOrDefault(a => a.ProviderKey.Equals(creds.ProviderName, StringComparison.OrdinalIgnoreCase));
++        if (adapter is null)
++            return new ProviderSendResult(false, ErrorCode: "UNSUPPORTED_PROVIDER", ErrorMessage: $"Unsupported SMS provider '{creds.ProviderName}'.");
++        return await adapter.SendAsync(creds, msg, ct);
++    }
++
++    private async Task<(ProviderCredentials? Creds, bool UsedSystemDefault)> ResolveCredentialsAsync(
++        NpgsqlConnection conn, Guid? tenantId, string channel, bool isSystemLevel, bool allowSystemFallback)
++    {
++        if (!isSystemLevel && tenantId.HasValue)
++        {
++            var tenantRow = await conn.QueryFirstOrDefaultAsync<ProviderDbRow>(
++                """
++                SELECT provider_name AS ProviderName, api_key_encrypted AS ApiKeyEncrypted,
++                       extra_config_enc AS ExtraConfigEnc, sender_identity AS SenderIdentity,
++                       sender_display_name AS SenderDisplayName
++                FROM platform.tenant_notification_providers
++                WHERE tenant_id = @TenantId AND channel = @Channel AND is_active = true
++                LIMIT 1
++                """,
++                new { TenantId = tenantId.Value, Channel = channel });
++
++            if (tenantRow is not null)
++                return (DecryptRow(tenantRow), false);
++
++            if (!allowSystemFallback)
++                return (null, false);
++        }
++
++        var sysRow = await conn.QueryFirstOrDefaultAsync<ProviderDbRow>(
++            """
++            SELECT provider_name AS ProviderName, api_key_encrypted AS ApiKeyEncrypted,
++                   extra_config_enc AS ExtraConfigEnc, sender_identity AS SenderIdentity,
++                   sender_display_name AS SenderDisplayName
++            FROM platform.system_notification_providers
++            WHERE channel = @Channel AND is_active = true
++            LIMIT 1
++            """,
++            new { Channel = channel });
++
++        return sysRow is not null ? (DecryptRow(sysRow), true) : (null, false);
++    }
++
++    private ProviderCredentials DecryptRow(ProviderDbRow row)
++    {
++        var apiKey = protector.Decrypt(row.ApiKeyEncrypted);
++        var extra = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
++        if (!string.IsNullOrWhiteSpace(row.ExtraConfigEnc))
++        {
++            try
++            {
++                var json = protector.Decrypt(row.ExtraConfigEnc);
++                var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
++                if (parsed is not null)
++                    extra = new Dictionary<string, string>(parsed, StringComparer.OrdinalIgnoreCase);
++            }
++            catch (Exception ex)
++            {
++                logger.LogWarning(ex, "Failed to decrypt extra_config_enc for provider {Provider}", row.ProviderName);
++            }
++        }
++        return new ProviderCredentials(row.ProviderName, apiKey, row.SenderIdentity, row.SenderDisplayName, extra);
++    }
++
++    private static async Task<bool> HasExceededMonthlyQuotaAsync(NpgsqlConnection conn, Guid? tenantId, string channel, int limit)
++    {
++        if (!tenantId.HasValue || limit <= 0) return false;
++        var count = await conn.ExecuteScalarAsync<int>(
++            """
++            SELECT COUNT(1)::int
++            FROM collab.notification_delivery_logs
++            WHERE tenant_id = @TenantId
++              AND channel = @Channel
++              AND status IN ('Sent', 'Delivered')
++              AND created_at >= date_trunc('month', NOW())
++            """,
++            new { TenantId = tenantId.Value, Channel = channel });
++        return count >= limit;
++    }
++
++    private static async Task LogDeliveryAsync(
++        NpgsqlConnection conn, ExternalNotificationRequest req, string channel, string providerName,
++        bool usedSystemDefault, string maskedRecipient, string status, string? providerMessageId,
++        int smsSegments, string? errorCode, string? errorMessage)
++    {
++        try
++        {
++            await conn.ExecuteAsync(
++                """
++                INSERT INTO collab.notification_delivery_logs
++                    (notification_id, tenant_id, channel, provider_name, used_system_default,
++                     recipient_masked, event_type, status, provider_message_id, sms_segments, error_code, error_message)
++                VALUES
++                    (@NotificationId, @TenantId, @Channel, @ProviderName, @UsedSystemDefault,
++                     @RecipientMasked, @EventType, @Status, @ProviderMessageId, @SmsSegments, @ErrorCode, @ErrorMessage)
++                """,
++                new
++                {
++                    req.NotificationId,
++                    req.TenantId,
++                    Channel = channel,
++                    ProviderName = providerName,
++                    UsedSystemDefault = usedSystemDefault,
++                    RecipientMasked = maskedRecipient,
++                    req.EventType,
++                    Status = status,
++                    ProviderMessageId = providerMessageId,
++                    SmsSegments = smsSegments,
++                    ErrorCode = errorCode,
++                    ErrorMessage = errorMessage
++                });
++        }
++        catch
++        {
++            // Never crash business operations on delivery logging
++        }
++    }
++
++    private static bool ModeAllowsEmail(string mode) =>
++        mode.Equals("EmailOnly", StringComparison.OrdinalIgnoreCase)
++        || mode.Equals("EmailAndSms", StringComparison.OrdinalIgnoreCase)
++        || mode.Equals("Both", StringComparison.OrdinalIgnoreCase);
++
++    private static bool ModeAllowsSms(string mode) =>
++        mode.Equals("SmsOnly", StringComparison.OrdinalIgnoreCase)
++        || mode.Equals("EmailAndSms", StringComparison.OrdinalIgnoreCase)
++        || mode.Equals("Both", StringComparison.OrdinalIgnoreCase);
++
++    private static bool IsWithinQuietHours(TimeSpan? start, TimeSpan? end)
++    {
++        if (!start.HasValue || !end.HasValue) return false;
++        // East Africa Time (UTC+3) default reference
++        var eatNow = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(3)).TimeOfDay;
++        if (start.Value < end.Value)
++            return eatNow >= start.Value && eatNow < end.Value;
++        return eatNow >= start.Value || eatNow < end.Value;
++    }
++
++    private sealed record UserContactRow(string Email, string FirstName, string LastName);
++    private sealed record UserPrefRow(bool EmailEnabled, bool SmsEnabled);
++    private sealed record TenantPolicyRow(
++        string SuperadminAllowedMode, string TenantSelectedMode, bool AllowSystemFallback,
++        int MonthlyEmailLimit, int MonthlySmsLimit, TimeSpan? QuietHoursStart, TimeSpan? QuietHoursEnd);
++    private sealed record ProviderDbRow(
++        string ProviderName, string ApiKeyEncrypted, string? ExtraConfigEnc,
++        string SenderIdentity, string? SenderDisplayName);
++}
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Services/PhoneAndTextUtilities.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Services/PhoneAndTextUtilities.cs
+new file mode 100644
+index 0000000..b17161d
+--- /dev/null
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Infrastructure/Services/PhoneAndTextUtilities.cs
+@@ -0,0 +1,84 @@
++using System.Net;
++using System.Text;
++using System.Text.RegularExpressions;
++
++namespace NGO.PMS.Notifications.Infrastructure.Services;
++
++public static partial class PhoneAndTextUtilities
++{
++    /// <summary>
++    /// Normalizes Ethiopian (09..., 07..., 2519..., +2519...) and international phone numbers to E.164.
++    /// </summary>
++    public static string? NormalizeToE164(string? rawPhone, string defaultCountryCode = "251")
++    {
++        if (string.IsNullOrWhiteSpace(rawPhone)) return null;
++        var cleaned = NonDigitPlusRegex().Replace(rawPhone.Trim(), string.Empty);
++        if (string.IsNullOrWhiteSpace(cleaned)) return null;
++
++        if (cleaned.StartsWith("00", StringComparison.Ordinal))
++            cleaned = "+" + cleaned[2..];
++
++        if (cleaned.StartsWith('+'))
++        {
++            var digits = cleaned[1..];
++            return digits.Length is >= 8 and <= 15 && digits.All(char.IsDigit) ? "+" + digits : null;
++        }
++
++        if (cleaned.StartsWith('0') && cleaned.Length == 10 && (cleaned[1] == '9' || cleaned[1] == '7'))
++            return $"+{defaultCountryCode}{cleaned[1..]}";
++
++        if (cleaned.StartsWith(defaultCountryCode, StringComparison.Ordinal) && cleaned.Length == 12)
++            return "+" + cleaned;
++
++        if (cleaned.Length == 9 && (cleaned[0] == '9' || cleaned[0] == '7'))
++            return $"+{defaultCountryCode}{cleaned}";
++
++        return cleaned.Length is >= 8 and <= 15 && cleaned.All(char.IsDigit) ? "+" + cleaned : null;
++    }
++
++    /// <summary>
++    /// Calculates SMS segment count (160/153 chars for GSM-7; 70/67 chars for Amharic/Unicode UCS-2).
++    /// </summary>
++    public static int CalculateSmsSegments(string text)
++    {
++        if (string.IsNullOrEmpty(text)) return 0;
++        var isUnicode = text.Any(c => c > 127);
++        if (isUnicode)
++            return text.Length <= 70 ? 1 : (int)Math.Ceiling(text.Length / 67.0);
++        return text.Length <= 160 ? 1 : (int)Math.Ceiling(text.Length / 153.0);
++    }
++
++    public static string MaskEmail(string email)
++    {
++        var at = email.IndexOf('@');
++        if (at <= 1) return "***";
++        var prefix = email[..Math.Min(2, at)];
++        return $"{prefix}***{email[at..]}";
++    }
++
++    public static string MaskPhone(string phone)
++    {
++        if (phone.Length <= 6) return "****";
++        return $"{phone[..6]}***{phone[^3..]}";
++    }
++
++    public static string BuildSimpleEmailHtml(string title, string body)
++    {
++        var safeTitle = WebUtility.HtmlEncode(title);
++        var safeBody = WebUtility.HtmlEncode(body).Replace("\n", "<br/>");
++        return $"""
++            <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#1f2937">
++              <div style="border-bottom:2px solid #1976d2;padding-bottom:12px;margin-bottom:16px">
++                <strong style="font-size:18px;color:#1976d2">EthelPMS</strong>
++              </div>
++              <h2 style="margin:0 0 12px;font-size:18px">{safeTitle}</h2>
++              <p style="line-height:1.6;margin:0 0 20px">{safeBody}</p>
++              <hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0"/>
++              <p style="font-size:12px;color:#6b7280">This is an automated notification from EthelPMS.</p>
++            </div>
++            """;
++    }
++
++    [GeneratedRegex(@"[^\d+]")]
++    private static partial Regex NonDigitPlusRegex();
++}

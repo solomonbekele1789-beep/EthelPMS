@@ -12,7 +12,12 @@ public class SubscriptionPackageConfiguration : IEntityTypeConfiguration<Subscri
         builder.HasKey(p => p.Id);
 
         builder.Property(p => p.Name).HasMaxLength(100).IsRequired();
+        builder.Property(p => p.Code).HasMaxLength(50);
+        builder.Property(p => p.BadgeText).HasMaxLength(40);
         builder.Property(p => p.PriceMonthlyUsd).HasPrecision(10, 2);
+        builder.Property(p => p.PriceAnnualUsd).HasPrecision(10, 2);
+        builder.Property(p => p.PriceMonthlyEtb).HasPrecision(12, 2);
+        builder.Property(p => p.PriceAnnualEtb).HasPrecision(12, 2);
         builder.Property(p => p.IncludedModules)
             .HasColumnType("text[]");
 

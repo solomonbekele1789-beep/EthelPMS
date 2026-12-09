@@ -240,6 +240,17 @@ builder.Services.AddRateLimiter(options =>
                 QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
                 QueueLimit = 0
             }));
+
+    options.AddPolicy("onboarding", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            }));
 });
 
 // ── Antiforgery (XSRF token for HttpOnly cookie auth) ───
@@ -622,12 +633,37 @@ try
     RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Infrastructure.Jobs.CorrelateEventsJob>(
         "monitoring-correlate",
         job => job.ExecuteAsync(CancellationToken.None),
-        "*/60 * * * * *");
+        Cron.Minutely());
 
     RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Infrastructure.Jobs.HealthCheckPollerJob>(
         "monitoring-healthcheck",
         job => job.ExecuteAsync(CancellationToken.None),
-        "*/60 * * * * *");
+        Cron.Minutely());
+
+    RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Infrastructure.Jobs.ThresholdEvaluatorJob>(
+        "monitoring-thresholds",
+        job => job.ExecuteAsync(CancellationToken.None),
+        "*/5 * * * *");
+
+    RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Infrastructure.Jobs.PurgeOldSystemEventsJob>(
+        "monitoring-purge-events",
+        job => job.ExecuteAsync(CancellationToken.None),
+        Cron.Daily(4));
+
+    RecurringJob.AddOrUpdate<NGO.PMS.PlatformAdmin.Infrastructure.Jobs.TrialExpirationJob>(
+        "platform-trial-expiration",
+        job => job.ExecuteAsync(CancellationToken.None),
+        Cron.Daily(1));
+
+    RecurringJob.AddOrUpdate<NGO.PMS.PlatformAdmin.Infrastructure.Jobs.PurgeAbandonedRegistrationsJob>(
+        "platform-purge-abandoned-onboarding",
+        job => job.ExecuteAsync(CancellationToken.None),
+        Cron.Daily(3, 30));
+
+    RecurringJob.AddOrUpdate<NGO.PMS.PlatformAdmin.Infrastructure.Jobs.TenantDailyUsageSnapshotJob>(
+        "platform-tenant-daily-usage-snapshot",
+        job => job.ExecuteAsync(CancellationToken.None),
+        Cron.Daily(2, 15));
 }
 catch (Exception ex) when (ex is Hangfire.PostgreSql.PostgreSqlDistributedLockException
                                or Npgsql.NpgsqlException
@@ -642,6 +678,10 @@ app.MapHealthChecks("/health");
 app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready")
+});
+app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    Predicate = _ => false
 });
 
 app.Run();

@@ -1,0 +1,584 @@
+diff --git a/client/apps/platform-console/src/app/pages/billing/billing.component.ts b/client/apps/platform-console/src/app/pages/billing/billing.component.ts
+index 125a74e..b17a897 100644
+--- a/client/apps/platform-console/src/app/pages/billing/billing.component.ts
++++ b/client/apps/platform-console/src/app/pages/billing/billing.component.ts
+@@ -8,6 +8,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
+ import { MatInputModule } from '@angular/material/input';
+ import { MatSelectModule } from '@angular/material/select';
+ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
++import { MatDialog, MatDialogModule } from '@angular/material/dialog';
++import { ActionDialogComponent, ActionDialogResult } from '../../shared/action-dialog.component';
+ import { NotificationService } from '@ethelpms/shared/ui';
+ import { PlatformControlService } from '../../services/platform-control.service';
+ import { PlatformTenantService } from '../../services/tenant.service';
+@@ -28,6 +30,7 @@ import { CurrencyBillingSummary, InvoiceDto, TenantListItemDto } from '../../mod
+     MatInputModule,
+     MatSelectModule,
+     MatProgressSpinnerModule,
++    MatDialogModule,
+   ],
+   template: `
+     <div class="billing-page">
+@@ -179,6 +182,7 @@ export default class BillingComponent implements OnInit {
+   private readonly control = inject(PlatformControlService);
+   private readonly tenantService = inject(PlatformTenantService);
+   private readonly notification = inject(NotificationService);
++  private readonly dialog = inject(MatDialog);
+ 
+   readonly summary = signal<CurrencyBillingSummary[]>([]);
+   readonly invoices = signal<InvoiceDto[]>([]);
+@@ -243,28 +247,56 @@ export default class BillingComponent implements OnInit {
+   }
+ 
+   voidInv(id: string): void {
+-    if (!window.confirm('Void this invoice?')) return;
+-    this.control.voidInvoice(id).subscribe({
+-      next: () => { this.notification.success('Invoice voided.'); this.loadSummary(); this.loadInvoices(); },
++    this.dialog.open(ActionDialogComponent, {
++      width: '400px',
++      data: {
++        title: 'Void Invoice',
++        message: 'Are you sure you want to void this invoice? This cannot be undone.',
++        confirmLabel: 'Void Invoice',
++        confirmColor: 'warn',
++      },
++    }).afterClosed().subscribe((ok: boolean | null) => {
++      if (!ok) return;
++      this.control.voidInvoice(id).subscribe({
++        next: () => { this.notification.success('Invoice voided.'); this.loadSummary(); this.loadInvoices(); },
++      });
+     });
+   }
+ 
+   recordPayment(inv: InvoiceDto): void {
+     const remaining = Math.max(0, inv.amount - inv.paidAmount);
+-    const amountRaw = window.prompt(`Payment amount in ${inv.currency} (remaining ${remaining}):`, String(remaining));
+-    if (!amountRaw) return;
+-    const amount = Number(amountRaw);
+-    if (isNaN(amount) || amount <= 0) return;
+-
+-    const method = window.prompt('Payment method (BankTransfer, Chapa, Telebirr, Check, Wire):', 'BankTransfer') ?? 'BankTransfer';
+-    const ref = window.prompt('Transaction / Receipt reference number:') ?? '';
+-
+-    this.control.recordPayment(inv.id, { amount, paymentMethod: method, referenceNumber: ref }).subscribe({
+-      next: (r) => {
+-        this.notification.success(`Payment recorded. Invoice status: ${r.invoiceStatus}`);
+-        this.loadSummary();
+-        this.loadInvoices();
++    this.dialog.open(ActionDialogComponent, {
++      width: '460px',
++      data: {
++        title: `Record Payment (${inv.currency})`,
++        message: `Remaining balance: ${remaining} ${inv.currency}.`,
++        inputLabel: `Payment amount (${inv.currency})`,
++        inputType: 'number',
++        initialValue: String(remaining),
++        required: true,
++        selectLabel: 'Payment method',
++        selectOptions: ['BankTransfer', 'Chapa', 'Telebirr', 'Check', 'Wire'],
++        initialSelectValue: 'BankTransfer',
++        secondaryInputLabel: 'Transaction / Receipt reference',
++        secondaryInputPlaceholder: 'e.g. TXN-2026-88412',
++        confirmLabel: 'Record Payment',
++        confirmColor: 'primary',
+       },
++    }).afterClosed().subscribe((res: ActionDialogResult | null) => {
++      if (!res?.confirmed) return;
++      const amount = Number(res.value);
++      if (isNaN(amount) || amount <= 0) return;
++      this.control.recordPayment(inv.id, {
++        amount,
++        paymentMethod: res.selectValue || 'BankTransfer',
++        referenceNumber: res.secondaryValue,
++      }).subscribe({
++        next: (r) => {
++          this.notification.success(`Payment recorded. Invoice status: ${r.invoiceStatus}`);
++          this.loadSummary();
++          this.loadInvoices();
++        },
++      });
+     });
+   }
+ }
+diff --git a/client/apps/platform-console/src/app/pages/tenant-detail/tenant-detail.component.ts b/client/apps/platform-console/src/app/pages/tenant-detail/tenant-detail.component.ts
+index 4271b86..89ed482 100644
+--- a/client/apps/platform-console/src/app/pages/tenant-detail/tenant-detail.component.ts
++++ b/client/apps/platform-console/src/app/pages/tenant-detail/tenant-detail.component.ts
+@@ -17,6 +17,7 @@ import { NotificationService } from '@ethelpms/shared/ui';
+ import { PlatformTenantService } from '../../services/tenant.service';
+ import { PlatformControlService } from '../../services/platform-control.service';
+ import { TrialControlsPanelComponent } from './trial-controls-panel.component';
++import { ActionDialogComponent, ActionDialogResult } from '../../shared/action-dialog.component';
+ import { TenantNotificationsPanelComponent } from './tenant-notifications-panel.component';
+ import {
+   AccessKeyDto,
+@@ -621,26 +622,53 @@ export default class TenantDetailComponent implements OnInit {
+   }
+ 
+   pauseTenant(): void {
+-    const reason = window.prompt('Enter reason to pause this tenant (Read-Only mode):');
+-    if (!reason || !reason.trim()) return;
+-    this.controlService.pauseTenant(this.tenantId, reason.trim()).subscribe({
+-      next: () => { this.notification.success('Tenant paused (Read-Only mode).'); this.loadAll(); },
++    this.dialog.open(ActionDialogComponent, {
++      width: '440px',
++      data: {
++        title: 'Pause Tenant (Read-Only Mode)',
++        message: 'Users will still be able to view records, but all write operations will be blocked.',
++        inputLabel: 'Pause reason',
++        inputPlaceholder: 'e.g. Pending billing verification',
++        required: true,
++        minLength: 5,
++        confirmLabel: 'Pause Tenant',
++        confirmColor: 'warn',
++      },
++    }).afterClosed().subscribe((reason: string | null) => {
++      if (!reason) return;
++      this.controlService.pauseTenant(this.tenantId, reason).subscribe({
++        next: () => { this.notification.success('Tenant paused (Read-Only mode).'); this.loadAll(); },
++      });
+     });
+   }
+ 
+   terminateTenant(): void {
+     const slug = this.tenant()?.slug ?? '';
+-    const confirmSlug = window.prompt(`Type the exact tenant slug "${slug}" to permanently decommission this tenant:`);
+-    if (confirmSlug !== slug) {
+-      if (confirmSlug !== null) this.notification.error('Slug mismatch. Termination cancelled.');
+-      return;
+-    }
+-    const reason = window.prompt('Enter termination reason:') ?? 'Decommissioned by SuperAdmin';
+-    this.controlService.terminateTenant(this.tenantId, confirmSlug, reason).subscribe({
+-      next: (res) => {
+-        this.notification.success(`Tenant decommissioned (${res.revokedSessions} sessions revoked).`);
+-        this.loadAll();
++    this.dialog.open(ActionDialogComponent, {
++      width: '480px',
++      data: {
++        title: 'Permanently Terminate Tenant',
++        dangerWarning: 'Irreversible action: all active sessions will be revoked and tenant access permanently disabled.',
++        message: `Type the exact tenant slug "${slug}" below to unlock termination.`,
++        inputLabel: 'Confirm tenant slug',
++        inputPlaceholder: slug,
++        expectedMatch: slug,
++        required: true,
++        secondaryInputLabel: 'Termination reason',
++        secondaryInputPlaceholder: 'Decommissioned by SuperAdmin',
++        initialSecondaryValue: 'Decommissioned by SuperAdmin',
++        confirmLabel: 'Permanently Terminate',
++        confirmColor: 'warn',
+       },
++    }).afterClosed().subscribe((res: ActionDialogResult | null) => {
++      if (!res?.confirmed) return;
++      const reason = res.secondaryValue || 'Decommissioned by SuperAdmin';
++      this.controlService.terminateTenant(this.tenantId, res.value, reason).subscribe({
++        next: (r) => {
++          this.notification.success(`Tenant decommissioned (${r.revokedSessions} sessions revoked).`);
++          this.loadAll();
++        },
++      });
+     });
+   }
+ 
+@@ -683,10 +711,23 @@ export default class TenantDetailComponent implements OnInit {
+   }
+ 
+   resetAdminPassword(userId: string): void {
+-    const pwd = window.prompt('Enter new temporary password (min 8 chars):');
+-    if (!pwd || pwd.length < 8) return;
+-    this.controlService.resetTenantAdminPassword(this.tenantId, userId, pwd).subscribe({
+-      next: (r) => this.notification.success(`Password reset (${r.revokedSessions} sessions revoked).`),
++    this.dialog.open(ActionDialogComponent, {
++      width: '420px',
++      data: {
++        title: 'Reset Admin Password',
++        message: 'Set a temporary password for this administrator. All existing sessions will be revoked.',
++        inputLabel: 'New temporary password',
++        inputType: 'password',
++        required: true,
++        minLength: 8,
++        confirmLabel: 'Reset Password',
++        confirmColor: 'warn',
++      },
++    }).afterClosed().subscribe((pwd: string | null) => {
++      if (!pwd) return;
++      this.controlService.resetTenantAdminPassword(this.tenantId, userId, pwd).subscribe({
++        next: (r) => this.notification.success(`Password reset (${r.revokedSessions} sessions revoked).`),
++      });
+     });
+   }
+ 
+@@ -697,13 +738,26 @@ export default class TenantDetailComponent implements OnInit {
+   }
+ 
+   impersonateAdmin(admin: TenantAdminDto): void {
+-    const reason = window.prompt(`Support ticket / reason to impersonate ${admin.email} (logged to audit trail):`);
+-    if (!reason || !reason.trim()) return;
+-    this.controlService.impersonateTenantAdmin(this.tenantId, admin.id, reason.trim()).subscribe({
+-      next: (res) => {
+-        this.impersonationToken.set(res);
+-        this.notification.success('15-minute audited impersonation token generated.');
++    this.dialog.open(ActionDialogComponent, {
++      width: '460px',
++      data: {
++        title: `Impersonate ${admin.email}`,
++        message: 'Generates a 15-minute audited support session. Enter the support ticket or justification.',
++        inputLabel: 'Support ticket / reason',
++        inputPlaceholder: 'e.g. TICKET-1042: Debug workflow permissions',
++        required: true,
++        minLength: 5,
++        confirmLabel: 'Start Impersonation',
++        confirmColor: 'primary',
+       },
++    }).afterClosed().subscribe((reason: string | null) => {
++      if (!reason) return;
++      this.controlService.impersonateTenantAdmin(this.tenantId, admin.id, reason).subscribe({
++        next: (res) => {
++          this.impersonationToken.set(res);
++          this.notification.success('15-minute audited impersonation token generated.');
++        },
++      });
+     });
+   }
+ }
+diff --git a/client/apps/platform-console/src/app/shared/action-dialog.component.ts b/client/apps/platform-console/src/app/shared/action-dialog.component.ts
+index f499ee8..0b5b3a1 100644
+--- a/client/apps/platform-console/src/app/shared/action-dialog.component.ts
++++ b/client/apps/platform-console/src/app/shared/action-dialog.component.ts
+@@ -5,31 +5,92 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
+ import { MatButtonModule } from '@angular/material/button';
+ import { MatFormFieldModule } from '@angular/material/form-field';
+ import { MatInputModule } from '@angular/material/input';
++import { MatSelectModule } from '@angular/material/select';
+ 
+ export interface ActionDialogData {
+   title: string;
+   message: string;
+   confirmLabel?: string;
+   confirmColor?: 'primary' | 'warn' | 'accent';
++  /** Tier 2 irreversible warning banner */
++  dangerWarning?: string;
++  /** Primary input (reason, password, slug match, or amount) */
+   inputLabel?: string;
+   inputPlaceholder?: string;
++  inputType?: 'text' | 'password' | 'number';
+   initialValue?: string;
+   required?: boolean;
+   minLength?: number;
++  /** Tier 2 exact match requirement (e.g. tenant slug) */
++  expectedMatch?: string;
++  /** Optional select dropdown (e.g. payment method) */
++  selectLabel?: string;
++  selectOptions?: string[];
++  initialSelectValue?: string;
++  /** Optional secondary input (e.g. reference number or termination reason) */
++  secondaryInputLabel?: string;
++  secondaryInputPlaceholder?: string;
++  initialSecondaryValue?: string;
++}
++
++export interface ActionDialogResult {
++  confirmed: boolean;
++  value: string;
++  selectValue: string;
++  secondaryValue: string;
+ }
+ 
+ @Component({
+   selector: 'admin-action-dialog',
+   standalone: true,
+-  imports: [CommonModule, FormsModule, MatDialogModule, MatButtonModule, MatFormFieldModule, MatInputModule],
++  imports: [CommonModule, FormsModule, MatDialogModule, MatButtonModule, MatFormFieldModule, MatInputModule, MatSelectModule],
+   template: `
+     <h2 mat-dialog-title>{{ data.title }}</h2>
+     <mat-dialog-content>
+-      <p style="margin:0 0 14px;opacity:0.8">{{ data.message }}</p>
++      @if (data.dangerWarning) {
++        <div class="danger-callout">{{ data.dangerWarning }}</div>
++      }
++      <p style="margin:0 0 14px;color:var(--text-secondary)">{{ data.message }}</p>
++
+       @if (data.inputLabel) {
+         <mat-form-field appearance="outline" style="width:100%">
+           <mat-label>{{ data.inputLabel }}</mat-label>
+-          <input matInput [(ngModel)]="value" [placeholder]="data.inputPlaceholder || ''" (keyup.enter)="canConfirm() && submit()" />
++          <input
++            matInput
++            [type]="data.inputType || 'text'"
++            [(ngModel)]="value"
++            [placeholder]="data.inputPlaceholder || ''"
++            (keyup.enter)="canConfirm() && submit()"
++          />
++          @if (data.minLength && value.trim().length > 0 && value.trim().length < data.minLength) {
++            <mat-hint>Minimum {{ data.minLength }} characters required</mat-hint>
++          }
++          @if (data.expectedMatch && value.trim().length > 0 && value.trim() !== data.expectedMatch) {
++            <mat-hint style="color:var(--status-danger)">Must match "{{ data.expectedMatch }}" exactly</mat-hint>
++          }
++        </mat-form-field>
++      }
++
++      @if (data.selectLabel && data.selectOptions?.length) {
++        <mat-form-field appearance="outline" style="width:100%;margin-top:4px">
++          <mat-label>{{ data.selectLabel }}</mat-label>
++          <mat-select [(ngModel)]="selectValue">
++            @for (opt of data.selectOptions; track opt) {
++              <mat-option [value]="opt">{{ opt }}</mat-option>
++            }
++          </mat-select>
++        </mat-form-field>
++      }
++
++      @if (data.secondaryInputLabel) {
++        <mat-form-field appearance="outline" style="width:100%;margin-top:4px">
++          <mat-label>{{ data.secondaryInputLabel }}</mat-label>
++          <input
++            matInput
++            [(ngModel)]="secondaryValue"
++            [placeholder]="data.secondaryInputPlaceholder || ''"
++            (keyup.enter)="canConfirm() && submit()"
++          />
+         </mat-form-field>
+       }
+     </mat-dialog-content>
+@@ -40,13 +101,29 @@ export interface ActionDialogData {
+       </button>
+     </mat-dialog-actions>
+   `,
++  styles: [`
++    .danger-callout {
++      padding: 10px 12px;
++      margin-bottom: 12px;
++      border-radius: 6px;
++      background: var(--status-danger-bg, #fee2e2);
++      color: var(--status-danger, #b91c1c);
++      font-size: 13px;
++      font-weight: 500;
++      border: 1px solid rgba(185, 28, 28, 0.25);
++    }
++  `],
+ })
+ export class ActionDialogComponent {
+   readonly dialogRef = inject(MatDialogRef<ActionDialogComponent>);
+   value = '';
++  selectValue = '';
++  secondaryValue = '';
+ 
+   constructor(@Inject(MAT_DIALOG_DATA) public readonly data: ActionDialogData) {
+     this.value = data.initialValue ?? '';
++    this.selectValue = data.initialSelectValue ?? (data.selectOptions?.[0] ?? '');
++    this.secondaryValue = data.initialSecondaryValue ?? '';
+   }
+ 
+   canConfirm(): boolean {
+@@ -54,10 +131,22 @@ export class ActionDialogComponent {
+     const trimmed = this.value.trim();
+     if (this.data.required && trimmed.length === 0) return false;
+     if (this.data.minLength && trimmed.length < this.data.minLength) return false;
++    if (this.data.expectedMatch && trimmed !== this.data.expectedMatch) return false;
++    if (this.data.inputType === 'number' && (isNaN(Number(trimmed)) || Number(trimmed) <= 0)) return false;
+     return true;
+   }
+ 
+   submit(): void {
++    if (this.data.selectLabel || this.data.secondaryInputLabel) {
++      const res: ActionDialogResult = {
++        confirmed: true,
++        value: this.value.trim(),
++        selectValue: this.selectValue,
++        secondaryValue: this.secondaryValue.trim(),
++      };
++      this.dialogRef.close(res);
++      return;
++    }
+     this.dialogRef.close(this.data.inputLabel ? this.value.trim() : true);
+   }
+ }
+diff --git a/client/apps/platform-console/src/index.html b/client/apps/platform-console/src/index.html
+index 5023124..4c64f69 100644
+--- a/client/apps/platform-console/src/index.html
++++ b/client/apps/platform-console/src/index.html
+@@ -8,7 +8,7 @@
+     <link rel="icon" type="image/x-icon" href="favicon.ico" />
+     <link rel="preconnect" href="https://fonts.googleapis.com">
+     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+-    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500&display=swap" rel="stylesheet">
++    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;700&family=Noto+Sans+Ethiopic:wght@400;500;600;700&display=swap" rel="stylesheet">
+     <link href="https://fonts.googleapis.com/icon?family=Material+Symbols+Outlined" rel="stylesheet">
+   </head>
+   <body>
+diff --git a/client/apps/platform-console/src/styles.scss b/client/apps/platform-console/src/styles.scss
+index 27d680c..c085b52 100644
+--- a/client/apps/platform-console/src/styles.scss
++++ b/client/apps/platform-console/src/styles.scss
+@@ -1,29 +1,63 @@
+ @use '@angular/material' as mat;
+ 
+ :root, [data-theme="light"] {
+-  --bg-primary: #ffffff;
+-  --bg-secondary: #f9fafb;
+-  --bg-sidebar: #0f172a;
+-  --text-primary: #111827;
+-  --text-secondary: #6b7280;
+-  --accent-primary: #7c3aed;
+-  --accent-success: #16a34a;
+-  --accent-warning: #d97706;
+-  --accent-danger: #dc2626;
+-  --border-color: #e5e7eb;
++  --bg-canvas: #F8FAFC;
++  --bg-surface: #FFFFFF;
++  --bg-subtle: #F1F5F9;
++  --bg-sidebar: #0F172A;
++  --border-subtle: #E2E8F0;
++  --border-strong: #CBD5E1;
++  --text-primary: #0F172A;
++  --text-secondary: #475569;
++  --text-muted: #64748B;
++  --accent-primary: #2563EB;
++  --accent-primary-hover: #1D4ED8;
++  --status-success: #15803D;
++  --status-success-bg: #DCFCE7;
++  --status-warning: #B45309;
++  --status-warning-bg: #FEF3C7;
++  --status-danger: #B91C1C;
++  --status-danger-bg: #FEE2E2;
++  --status-info: #1D4ED8;
++  --status-info-bg: #DBEAFE;
++
++  // Compatibility aliases
++  --bg-primary: var(--bg-surface);
++  --bg-secondary: var(--bg-canvas);
++  --border-color: var(--border-subtle);
++  --accent-success: var(--status-success);
++  --accent-warning: var(--status-warning);
++  --accent-danger: var(--status-danger);
+ }
+ 
+ [data-theme="dark"] {
+-  --bg-primary: #1f2937;
+-  --bg-secondary: #111827;
+-  --bg-sidebar: #0f172a;
+-  --text-primary: #f9fafb;
+-  --text-secondary: #9ca3af;
+-  --accent-primary: #8b5cf6;
+-  --accent-success: #22c55e;
+-  --accent-warning: #f59e0b;
+-  --accent-danger: #ef4444;
+-  --border-color: #374151;
++  --bg-canvas: #0B1120;
++  --bg-surface: #111827;
++  --bg-subtle: #1E293B;
++  --bg-sidebar: #090E1A;
++  --border-subtle: #1F2937;
++  --border-strong: #334155;
++  --text-primary: #F8FAFC;
++  --text-secondary: #94A3B8;
++  --text-muted: #94A3B8;
++  --accent-primary: #3B82F6;
++  --accent-primary-hover: #2563EB;
++  --status-success: #4ADE80;
++  --status-success-bg: #052E16;
++  --status-warning: #FBBF24;
++  --status-warning-bg: #451A03;
++  --status-danger: #F87171;
++  --status-danger-bg: #450A0A;
++  --status-info: #60A5FA;
++  --status-info-bg: #172554;
++
++  // Compatibility aliases
++  --bg-primary: var(--bg-surface);
++  --bg-secondary: var(--bg-canvas);
++  --border-color: var(--border-subtle);
++  --accent-success: var(--status-success);
++  --accent-warning: var(--status-warning);
++  --accent-danger: var(--status-danger);
+ }
+ 
+ html {
+@@ -31,27 +65,40 @@ html {
+ 
+   @include mat.theme((
+     color: (
+-      primary: mat.$violet-palette,
+-      tertiary: mat.$blue-palette,
++      primary: mat.$blue-palette,
++      tertiary: mat.$cyan-palette,
+     ),
+-    typography: Roboto,
++    typography: Inter,
+     density: 0,
+   ));
+ }
+ 
+ body {
+   color-scheme: light;
+-  background-color: var(--bg-secondary);
++  background-color: var(--bg-canvas);
+   color: var(--text-primary);
+-  font-family: Roboto, 'Helvetica Neue', sans-serif;
++  font-family: 'Inter', 'Noto Sans Ethiopic', -apple-system, BlinkMacSystemFont, sans-serif;
++  font-size: 14px;
++  line-height: 1.5;
+   margin: 0;
+   height: 100%;
++  -webkit-font-smoothing: antialiased;
+ }
+ 
+ [data-theme="dark"] body {
+   color-scheme: dark;
+ }
+ 
++// Tabular numerals & monospace discipline
++td, th, .kpi-value, .tabular-nums {
++  font-variant-numeric: tabular-nums;
++}
++
++code, pre, .font-mono {
++  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
++  font-variant-numeric: tabular-nums;
++}
++
+ // Scrollbar styling
+ ::-webkit-scrollbar {
+   width: 6px;
+@@ -63,7 +110,7 @@ body {
+ }
+ 
+ ::-webkit-scrollbar-thumb {
+-  background: var(--border-color);
++  background: var(--border-strong);
+   border-radius: 3px;
+ 
+   &:hover {
+@@ -73,16 +120,28 @@ body {
+ 
+ // Snackbar overrides
+ .snackbar-error {
+-  --mdc-snackbar-container-color: var(--accent-danger);
++  --mdc-snackbar-container-color: var(--status-danger);
+   --mdc-snackbar-supporting-text-color: #ffffff;
+ }
+ 
+ .snackbar-warning {
+-  --mdc-snackbar-container-color: var(--accent-warning);
++  --mdc-snackbar-container-color: var(--status-warning);
+   --mdc-snackbar-supporting-text-color: #ffffff;
+ }
+ 
+ .snackbar-success {
+-  --mdc-snackbar-container-color: var(--accent-success);
++  --mdc-snackbar-container-color: var(--status-success);
+   --mdc-snackbar-supporting-text-color: #ffffff;
+ }
++
++@media print {
++  .sidebar, .topbar, .no-print {
++    display: none !important;
++  }
++  .content, .main-area {
++    padding: 0 !important;
++    margin: 0 !important;
++    background: #ffffff !important;
++    color: #000000 !important;
++  }
++}

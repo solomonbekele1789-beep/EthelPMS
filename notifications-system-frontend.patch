@@ -1,0 +1,1000 @@
+diff --git a/client/apps/platform-console/src/app/app.routes.ts b/client/apps/platform-console/src/app/app.routes.ts
+index 79e0c72..5cd2869 100644
+--- a/client/apps/platform-console/src/app/app.routes.ts
++++ b/client/apps/platform-console/src/app/app.routes.ts
+@@ -62,6 +62,10 @@ export const routes: Routes = [
+         path: 'audit-logs',
+         loadComponent: () => import('./pages/audit-logs/audit-logs.component'),
+       },
++      {
++        path: 'notifications/system-defaults',
++        loadComponent: () => import('./pages/notification-defaults/notification-defaults.component'),
++      },
+       {
+         path: 'packages',
+         redirectTo: 'subscriptions',
+diff --git a/client/apps/platform-console/src/app/layouts/admin-layout/admin-layout.component.ts b/client/apps/platform-console/src/app/layouts/admin-layout/admin-layout.component.ts
+index f818bdd..200d9df 100644
+--- a/client/apps/platform-console/src/app/layouts/admin-layout/admin-layout.component.ts
++++ b/client/apps/platform-console/src/app/layouts/admin-layout/admin-layout.component.ts
+@@ -261,6 +261,7 @@ export default class AdminLayoutComponent {
+     { label: 'Billing Ledger', icon: 'receipt_long', route: '/billing' },
+     { label: 'Operations', icon: 'settings_applications', route: '/operations' },
+     { label: 'Audit Logs', icon: 'history_edu', route: '/audit-logs' },
++    { label: 'Email & SMS', icon: 'mark_email_read', route: '/notifications/system-defaults' },
+     { label: 'System Health', icon: 'monitor_heart', route: '/system-health' },
+     { label: 'Tenant Health', icon: 'domain_verification', route: '/system-health/tenants' },
+     { label: 'Incidents', icon: 'bug_report', route: '/system-health/incidents' },
+diff --git a/client/apps/platform-console/src/app/pages/notification-defaults/notification-defaults.component.ts b/client/apps/platform-console/src/app/pages/notification-defaults/notification-defaults.component.ts
+new file mode 100644
+index 0000000..63e91ef
+--- /dev/null
++++ b/client/apps/platform-console/src/app/pages/notification-defaults/notification-defaults.component.ts
+@@ -0,0 +1,323 @@
++import { Component, OnInit, inject, signal } from '@angular/core';
++import { CommonModule, DatePipe } from '@angular/common';
++import { FormsModule } from '@angular/forms';
++import { MatCardModule } from '@angular/material/card';
++import { MatButtonModule } from '@angular/material/button';
++import { MatIconModule } from '@angular/material/icon';
++import { MatFormFieldModule } from '@angular/material/form-field';
++import { MatInputModule } from '@angular/material/input';
++import { MatSelectModule } from '@angular/material/select';
++import { NotificationService } from '@ethelpms/shared/ui';
++import { NotificationProvidersService, ProviderSummaryDto } from '../../services/notification-providers.service';
++
++@Component({
++  selector: 'admin-notification-defaults',
++  standalone: true,
++  imports: [
++    CommonModule,
++    FormsModule,
++    DatePipe,
++    MatCardModule,
++    MatButtonModule,
++    MatIconModule,
++    MatFormFieldModule,
++    MatInputModule,
++    MatSelectModule,
++  ],
++  template: `
++    <div class="notif-defaults-page">
++      <div class="page-header">
++        <div>
++          <h1>System Default Email &amp; SMS Providers</h1>
++          <p class="subtitle">
++            Encrypted AES-256-GCM credentials used for tenant activation OTPs, trial reminders, platform alerts, and optional tenant fallback
++          </p>
++        </div>
++      </div>
++
++      <div class="grid-2">
++        <!-- System Default Email -->
++        <mat-card class="panel">
++          <div class="panel-head">
++            <h3>System Default Email Provider</h3>
++            @if (emailSummary(); as e) {
++              <span class="badge" [class.ok]="e.lastTestStatus === 'Passed'">
++                {{ e.providerName }} ({{ e.maskedKey }})
++              </span>
++            }
++          </div>
++
++          <div class="form-col">
++            <mat-form-field appearance="outline">
++              <mat-label>Email Provider</mat-label>
++              <mat-select [(ngModel)]="emailForm.providerName">
++                <mat-option value="brevo">Brevo (REST API v3)</mat-option>
++                <mat-option value="resend">Resend</mat-option>
++                <mat-option value="sendgrid">SendGrid</mat-option>
++                <mat-option value="smtp">Custom SMTP</mat-option>
++              </mat-select>
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>API Key / SMTP Password (write-only)</mat-label>
++              <input matInput type="password" [(ngModel)]="emailForm.apiKey" placeholder="Leave blank to keep existing key" />
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Sender Email</mat-label>
++              <input matInput [(ngModel)]="emailForm.senderIdentity" placeholder="noreply@ethelpms.com" />
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Sender Display Name</mat-label>
++              <input matInput [(ngModel)]="emailForm.senderDisplayName" placeholder="EthelPMS Platform" />
++            </mat-form-field>
++
++            @if (emailForm.providerName === 'smtp') {
++              <div class="row-2">
++                <mat-form-field appearance="outline">
++                  <mat-label>SMTP Host</mat-label>
++                  <input matInput [(ngModel)]="emailForm.smtpHost" placeholder="smtp.office365.com" />
++                </mat-form-field>
++                <mat-form-field appearance="outline">
++                  <mat-label>SMTP Port</mat-label>
++                  <input matInput [(ngModel)]="emailForm.smtpPort" placeholder="587" />
++                </mat-form-field>
++              </div>
++            }
++
++            <div class="actions">
++              <button mat-flat-button color="primary" (click)="saveEmail()" [disabled]="busy()">Save Email Provider</button>
++              <button mat-stroked-button (click)="testEmail()" [disabled]="busy() || !emailSummary()">
++                <mat-icon>send</mat-icon> Send Test Email
++              </button>
++            </div>
++
++            @if (emailSummary()?.lastTestedAt) {
++              <small class="muted">
++                Last test: {{ emailSummary()?.lastTestStatus }} on {{ emailSummary()?.lastTestedAt | date:'short' }}
++                @if (emailSummary()?.lastErrorMessage) { — {{ emailSummary()?.lastErrorMessage }} }
++              </small>
++            }
++          </div>
++        </mat-card>
++
++        <!-- System Default SMS -->
++        <mat-card class="panel">
++          <div class="panel-head">
++            <h3>System Default SMS Provider</h3>
++            @if (smsSummary(); as s) {
++              <span class="badge" [class.ok]="s.lastTestStatus === 'Passed'">
++                {{ s.providerName }} ({{ s.maskedKey }})
++              </span>
++            }
++          </div>
++
++          <div class="form-col">
++            <mat-form-field appearance="outline">
++              <mat-label>SMS Provider</mat-label>
++              <mat-select [(ngModel)]="smsForm.providerName">
++                <mat-option value="afromessage">AfroMessage (Ethiopia)</mat-option>
++                <mat-option value="geezsms">GeezSMS (Ethiopia)</mat-option>
++                <mat-option value="ethiotelecom">Ethio Telecom Gateway</mat-option>
++                <mat-option value="africastalking">Africa's Talking (East Africa)</mat-option>
++                <mat-option value="twilio">Twilio (Global)</mat-option>
++              </mat-select>
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>API Key / Token (write-only)</mat-label>
++              <input matInput type="password" [(ngModel)]="smsForm.apiKey" placeholder="Leave blank to keep existing key" />
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Sender ID / Shortcode / From Number</mat-label>
++              <input matInput [(ngModel)]="smsForm.senderIdentity" placeholder="EthelPMS or +251..." />
++            </mat-form-field>
++
++            @if (smsForm.providerName === 'afromessage') {
++              <mat-form-field appearance="outline">
++                <mat-label>AfroMessage Identifier ID (optional)</mat-label>
++                <input matInput [(ngModel)]="smsForm.identifierId" placeholder="e80ad9d8-..." />
++              </mat-form-field>
++            }
++            @if (smsForm.providerName === 'twilio') {
++              <mat-form-field appearance="outline">
++                <mat-label>Twilio Account SID</mat-label>
++                <input matInput [(ngModel)]="smsForm.accountSid" placeholder="ACxxxxxxxx..." />
++              </mat-form-field>
++            }
++            @if (smsForm.providerName === 'africastalking') {
++              <mat-form-field appearance="outline">
++                <mat-label>Africa's Talking Username</mat-label>
++                <input matInput [(ngModel)]="smsForm.username" placeholder="sandbox or live username" />
++              </mat-form-field>
++            }
++            @if (smsForm.providerName === 'ethiotelecom') {
++              <mat-form-field appearance="outline">
++                <mat-label>Ethio Telecom HTTP Gateway URL</mat-label>
++                <input matInput [(ngModel)]="smsForm.baseUrl" placeholder="https://..." />
++              </mat-form-field>
++            }
++
++            <div class="actions">
++              <button mat-flat-button color="primary" (click)="saveSms()" [disabled]="busy()">Save SMS Provider</button>
++              <button mat-stroked-button (click)="testSms()" [disabled]="busy() || !smsSummary()">
++                <mat-icon>sms</mat-icon> Send Test SMS
++              </button>
++            </div>
++
++            @if (smsSummary()?.lastTestedAt) {
++              <small class="muted">
++                Last test: {{ smsSummary()?.lastTestStatus }} on {{ smsSummary()?.lastTestedAt | date:'short' }}
++                @if (smsSummary()?.lastErrorMessage) { — {{ smsSummary()?.lastErrorMessage }} }
++              </small>
++            }
++          </div>
++        </mat-card>
++      </div>
++    </div>
++  `,
++  styles: [`
++    .notif-defaults-page { display: flex; flex-direction: column; gap: 18px; }
++    .page-header h1 { margin: 0; font-size: 24px; font-weight: 600; }
++    .subtitle { margin: 4px 0 0; opacity: 0.7; }
++    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 18px; }
++    .panel { padding: 20px; }
++    .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 8px; }
++    .panel-head h3 { margin: 0; font-size: 17px; }
++    .form-col { display: flex; flex-direction: column; gap: 6px; }
++    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
++    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
++    .badge { padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; background: rgba(25,118,210,0.14); color: #1565c0; }
++    .badge.ok { background: rgba(46,125,50,0.16); color: #2e7d32; }
++    .muted { opacity: 0.7; margin-top: 8px; display: block; }
++  `],
++})
++export default class SystemNotificationDefaultsComponent implements OnInit {
++  private readonly svc = inject(NotificationProvidersService);
++  private readonly notification = inject(NotificationService);
++
++  readonly busy = signal(false);
++  readonly emailSummary = signal<ProviderSummaryDto | null>(null);
++  readonly smsSummary = signal<ProviderSummaryDto | null>(null);
++
++  emailForm = {
++    providerName: 'brevo',
++    apiKey: '',
++    senderIdentity: '',
++    senderDisplayName: 'EthelPMS',
++    smtpHost: '',
++    smtpPort: '587',
++  };
++
++  smsForm = {
++    providerName: 'afromessage',
++    apiKey: '',
++    senderIdentity: '',
++    identifierId: '',
++    accountSid: '',
++    username: '',
++    baseUrl: '',
++  };
++
++  ngOnInit(): void {
++    this.load();
++  }
++
++  load(): void {
++    this.svc.listSystemProviders().subscribe((list) => {
++      const email = (list ?? []).find((p) => p.channel === 'Email') ?? null;
++      const sms = (list ?? []).find((p) => p.channel === 'Sms') ?? null;
++      this.emailSummary.set(email);
++      this.smsSummary.set(sms);
++      if (email) {
++        this.emailForm.providerName = email.providerName;
++        this.emailForm.senderIdentity = email.senderIdentity;
++        this.emailForm.senderDisplayName = email.senderDisplayName ?? 'EthelPMS';
++      }
++      if (sms) {
++        this.smsForm.providerName = sms.providerName;
++        this.smsForm.senderIdentity = sms.senderIdentity;
++      }
++    });
++  }
++
++  saveEmail(): void {
++    this.busy.set(true);
++    const extraConfig: Record<string, string> = {};
++    if (this.emailForm.providerName === 'smtp') {
++      extraConfig['smtpHost'] = this.emailForm.smtpHost;
++      extraConfig['smtpPort'] = this.emailForm.smtpPort;
++    }
++    this.svc.saveSystemProvider('Email', {
++      providerName: this.emailForm.providerName,
++      apiKey: this.emailForm.apiKey || undefined,
++      senderIdentity: this.emailForm.senderIdentity,
++      senderDisplayName: this.emailForm.senderDisplayName,
++      extraConfig: Object.keys(extraConfig).length ? extraConfig : undefined,
++    }).subscribe({
++      next: (r) => {
++        this.busy.set(false);
++        this.emailForm.apiKey = '';
++        this.notification.success(`System Email provider saved (${r.maskedKey}).`);
++        this.load();
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++
++  testEmail(): void {
++    const recipient = window.prompt('Enter recipient email address for live test:');
++    if (!recipient?.trim()) return;
++    this.busy.set(true);
++    this.svc.testSystemProvider('Email', recipient.trim()).subscribe({
++      next: (r) => {
++        this.busy.set(false);
++        if (r.success) this.notification.success(`Test email sent! ID: ${r.providerMessageId ?? 'OK'}`);
++        else this.notification.error(`Test email failed: ${r.errorMessage ?? r.errorCode}`);
++        this.load();
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++
++  saveSms(): void {
++    this.busy.set(true);
++    const extraConfig: Record<string, string> = {};
++    if (this.smsForm.identifierId) extraConfig['identifierId'] = this.smsForm.identifierId;
++    if (this.smsForm.accountSid) extraConfig['accountSid'] = this.smsForm.accountSid;
++    if (this.smsForm.username) extraConfig['username'] = this.smsForm.username;
++    if (this.smsForm.baseUrl) extraConfig['baseUrl'] = this.smsForm.baseUrl;
++
++    this.svc.saveSystemProvider('Sms', {
++      providerName: this.smsForm.providerName,
++      apiKey: this.smsForm.apiKey || undefined,
++      senderIdentity: this.smsForm.senderIdentity,
++      extraConfig: Object.keys(extraConfig).length ? extraConfig : undefined,
++    }).subscribe({
++      next: (r) => {
++        this.busy.set(false);
++        this.smsForm.apiKey = '';
++        this.notification.success(`System SMS provider saved (${r.maskedKey}).`);
++        this.load();
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++
++  testSms(): void {
++    const recipient = window.prompt('Enter Ethiopian (+2519... / 09...) or international phone for live SMS test:');
++    if (!recipient?.trim()) return;
++    this.busy.set(true);
++    this.svc.testSystemProvider('Sms', recipient.trim()).subscribe({
++      next: (r) => {
++        this.busy.set(false);
++        if (r.success) this.notification.success(`Test SMS sent (${r.smsSegments} segment(s))!`);
++        else this.notification.error(`Test SMS failed: ${r.errorMessage ?? r.errorCode}`);
++        this.load();
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++}
+diff --git a/client/apps/platform-console/src/app/pages/tenant-detail/tenant-detail.component.ts b/client/apps/platform-console/src/app/pages/tenant-detail/tenant-detail.component.ts
+index 7309c38..4271b86 100644
+--- a/client/apps/platform-console/src/app/pages/tenant-detail/tenant-detail.component.ts
++++ b/client/apps/platform-console/src/app/pages/tenant-detail/tenant-detail.component.ts
+@@ -17,6 +17,7 @@ import { NotificationService } from '@ethelpms/shared/ui';
+ import { PlatformTenantService } from '../../services/tenant.service';
+ import { PlatformControlService } from '../../services/platform-control.service';
+ import { TrialControlsPanelComponent } from './trial-controls-panel.component';
++import { TenantNotificationsPanelComponent } from './tenant-notifications-panel.component';
+ import {
+   AccessKeyDto,
+   ProvisioningLogDto,
+@@ -178,6 +179,7 @@ export class EditTenantDialogComponent {
+     MatDialogModule,
+     MatProgressSpinnerModule,
+     TrialControlsPanelComponent,
++    TenantNotificationsPanelComponent,
+   ],
+   template: `
+     <div class="tenant-detail">
+@@ -391,6 +393,13 @@ export class EditTenantDialogComponent {
+           </div>
+         </mat-tab>
+ 
++        <!-- Tab: Email & SMS Providers -->
++        <mat-tab label="Notifications">
++          <div class="tab-content">
++            <admin-tenant-notifications-panel [tenantId]="tenantId" />
++          </div>
++        </mat-tab>
++
+         <!-- Tab 4: Provisioning Log -->
+         <mat-tab label="Provisioning Log">
+           <div class="tab-content">
+diff --git a/client/apps/platform-console/src/app/pages/tenant-detail/tenant-notifications-panel.component.ts b/client/apps/platform-console/src/app/pages/tenant-detail/tenant-notifications-panel.component.ts
+new file mode 100644
+index 0000000..44569d9
+--- /dev/null
++++ b/client/apps/platform-console/src/app/pages/tenant-detail/tenant-notifications-panel.component.ts
+@@ -0,0 +1,289 @@
++import { Component, OnInit, inject, input, signal } from '@angular/core';
++import { CommonModule, DatePipe } from '@angular/common';
++import { FormsModule } from '@angular/forms';
++import { MatCardModule } from '@angular/material/card';
++import { MatButtonModule } from '@angular/material/button';
++import { MatIconModule } from '@angular/material/icon';
++import { MatFormFieldModule } from '@angular/material/form-field';
++import { MatInputModule } from '@angular/material/input';
++import { MatSelectModule } from '@angular/material/select';
++import { MatSlideToggleModule } from '@angular/material/slide-toggle';
++import { NotificationService } from '@ethelpms/shared/ui';
++import {
++  NotificationProvidersService,
++  ProviderSummaryDto,
++  TenantNotificationSetupResponse,
++} from '../../services/notification-providers.service';
++
++@Component({
++  selector: 'admin-tenant-notifications-panel',
++  standalone: true,
++  imports: [
++    CommonModule,
++    FormsModule,
++    DatePipe,
++    MatCardModule,
++    MatButtonModule,
++    MatIconModule,
++    MatFormFieldModule,
++    MatInputModule,
++    MatSelectModule,
++    MatSlideToggleModule,
++  ],
++  template: `
++    <div class="tenant-notif-panel">
++      <!-- Channel Ceiling & Quotas -->
++      <mat-card class="panel">
++        <h3>Channel Entitlement &amp; Monthly Quotas</h3>
++        <div class="grid-3">
++          <mat-form-field appearance="outline">
++            <mat-label>SuperAdmin Allowed Ceiling</mat-label>
++            <mat-select [(ngModel)]="policyForm.superadminAllowedMode">
++              <mat-option value="InAppOnly">In-App Only</mat-option>
++              <mat-option value="EmailOnly">Email Only</mat-option>
++              <mat-option value="SmsOnly">SMS Only</mat-option>
++              <mat-option value="EmailAndSms">Email &amp; SMS</mat-option>
++            </mat-select>
++          </mat-form-field>
++
++          <mat-form-field appearance="outline">
++            <mat-label>Monthly Email Limit</mat-label>
++            <input matInput type="number" [(ngModel)]="policyForm.monthlyEmailLimit" min="0" />
++          </mat-form-field>
++
++          <mat-form-field appearance="outline">
++            <mat-label>Monthly SMS Limit</mat-label>
++            <input matInput type="number" [(ngModel)]="policyForm.monthlySmsLimit" min="0" />
++          </mat-form-field>
++        </div>
++
++        <div class="policy-footer">
++          <mat-slide-toggle [(ngModel)]="policyForm.allowSystemFallback">
++            Allow System Default Fallback (if tenant has no dedicated key)
++          </mat-slide-toggle>
++          <button mat-flat-button color="primary" (click)="savePolicy()" [disabled]="busy()">Save Policy</button>
++        </div>
++      </mat-card>
++
++      <!-- Per-Tenant Email & SMS Encrypted Providers -->
++      <div class="grid-2">
++        <mat-card class="panel">
++          <div class="panel-head">
++            <h3>Tenant Email Provider</h3>
++            @if (emailProvider(); as e) {
++              <span class="badge">{{ e.providerName }} ({{ e.maskedKey }})</span>
++            }
++          </div>
++          <div class="form-col">
++            <mat-form-field appearance="outline">
++              <mat-label>Provider</mat-label>
++              <mat-select [(ngModel)]="emailForm.providerName">
++                <mat-option value="brevo">Brevo</mat-option>
++                <mat-option value="resend">Resend</mat-option>
++                <mat-option value="sendgrid">SendGrid</mat-option>
++                <mat-option value="smtp">SMTP</mat-option>
++              </mat-select>
++            </mat-form-field>
++            <mat-form-field appearance="outline">
++              <mat-label>API Key (encrypted at rest)</mat-label>
++              <input matInput type="password" [(ngModel)]="emailForm.apiKey" placeholder="Paste key (blank keeps existing)" />
++            </mat-form-field>
++            <mat-form-field appearance="outline">
++              <mat-label>Sender Email</mat-label>
++              <input matInput [(ngModel)]="emailForm.senderIdentity" placeholder="alerts@ngo.org" />
++            </mat-form-field>
++            <div class="actions">
++              <button mat-flat-button color="primary" (click)="saveProvider('Email')" [disabled]="busy()">Save Email</button>
++              <button mat-stroked-button (click)="testProvider('Email')" [disabled]="busy() || !emailProvider()">Test Email</button>
++            </div>
++          </div>
++        </mat-card>
++
++        <mat-card class="panel">
++          <div class="panel-head">
++            <h3>Tenant SMS Provider</h3>
++            @if (smsProvider(); as s) {
++              <span class="badge">{{ s.providerName }} ({{ s.maskedKey }})</span>
++            }
++          </div>
++          <div class="form-col">
++            <mat-form-field appearance="outline">
++              <mat-label>Provider</mat-label>
++              <mat-select [(ngModel)]="smsForm.providerName">
++                <mat-option value="afromessage">AfroMessage</mat-option>
++                <mat-option value="geezsms">GeezSMS</mat-option>
++                <mat-option value="ethiotelecom">Ethio Telecom</mat-option>
++                <mat-option value="africastalking">Africa's Talking</mat-option>
++                <mat-option value="twilio">Twilio</mat-option>
++              </mat-select>
++            </mat-form-field>
++            <mat-form-field appearance="outline">
++              <mat-label>API Token / Key (encrypted at rest)</mat-label>
++              <input matInput type="password" [(ngModel)]="smsForm.apiKey" placeholder="Paste token (blank keeps existing)" />
++            </mat-form-field>
++            <mat-form-field appearance="outline">
++              <mat-label>Sender ID / Shortcode</mat-label>
++              <input matInput [(ngModel)]="smsForm.senderIdentity" placeholder="NGO-NAME" />
++            </mat-form-field>
++            <div class="actions">
++              <button mat-flat-button color="primary" (click)="saveProvider('Sms')" [disabled]="busy()">Save SMS</button>
++              <button mat-stroked-button (click)="testProvider('Sms')" [disabled]="busy() || !smsProvider()">Test SMS</button>
++            </div>
++          </div>
++        </mat-card>
++      </div>
++
++      <!-- 30-Day Delivery Monitor -->
++      @if (setup(); as st) {
++        <mat-card class="panel">
++          <h3>30-Day Delivery Monitor</h3>
++          <div class="stats-row">
++            <span>Emails Sent: <strong>{{ st.stats.emailsSent30d }}</strong></span>
++            <span>SMS Sent: <strong>{{ st.stats.smsSent30d }}</strong> ({{ st.stats.smsSegments30d }} segments)</span>
++            <span>Failed: <strong [style.color]="st.stats.failed30d > 0 ? '#c62828' : ''">{{ st.stats.failed30d }}</strong></span>
++          </div>
++
++          @if (st.recentLogs.length === 0) {
++            <p class="muted">No external deliveries recorded yet for this tenant.</p>
++          } @else {
++            <table class="data-table">
++              <thead>
++                <tr>
++                  <th>Time</th>
++                  <th>Channel</th>
++                  <th>Provider</th>
++                  <th>Recipient</th>
++                  <th>Event</th>
++                  <th>Status</th>
++                  <th>Error</th>
++                </tr>
++              </thead>
++              <tbody>
++                @for (log of st.recentLogs; track log.id) {
++                  <tr>
++                    <td>{{ log.createdAt | date:'short' }}</td>
++                    <td>{{ log.channel }}</td>
++                    <td>{{ log.providerName }} @if (log.usedSystemDefault) { <small>(Sys)</small> }</td>
++                    <td><code>{{ log.recipientMasked }}</code></td>
++                    <td>{{ log.eventType }}</td>
++                    <td><strong>{{ log.status }}</strong></td>
++                    <td class="muted">{{ log.errorMessage || '—' }}</td>
++                  </tr>
++                }
++              </tbody>
++            </table>
++          }
++        </mat-card>
++      }
++    </div>
++  `,
++  styles: [`
++    .tenant-notif-panel { display: flex; flex-direction: column; gap: 16px; }
++    .panel { padding: 18px; }
++    .panel h3 { margin: 0 0 12px; font-size: 16px; }
++    .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
++    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
++    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
++    .policy-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
++    .form-col { display: flex; flex-direction: column; gap: 6px; }
++    .actions { display: flex; gap: 8px; }
++    .badge { padding: 2px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; background: rgba(25,118,210,0.14); color: #1565c0; }
++    .stats-row { display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 12px; font-size: 14px; }
++    .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
++    .data-table th, .data-table td { text-align: left; padding: 8px; border-bottom: 1px solid rgba(128,128,128,0.18); }
++    .muted { opacity: 0.7; }
++  `],
++})
++export class TenantNotificationsPanelComponent implements OnInit {
++  readonly tenantId = input.required<string>();
++  private readonly svc = inject(NotificationProvidersService);
++  private readonly notification = inject(NotificationService);
++
++  readonly busy = signal(false);
++  readonly setup = signal<TenantNotificationSetupResponse | null>(null);
++  readonly emailProvider = signal<ProviderSummaryDto | null>(null);
++  readonly smsProvider = signal<ProviderSummaryDto | null>(null);
++
++  policyForm = {
++    superadminAllowedMode: 'EmailAndSms',
++    allowSystemFallback: false,
++    monthlyEmailLimit: 5000,
++    monthlySmsLimit: 500,
++  };
++
++  emailForm = { providerName: 'brevo', apiKey: '', senderIdentity: '' };
++  smsForm = { providerName: 'afromessage', apiKey: '', senderIdentity: '' };
++
++  ngOnInit(): void {
++    this.load();
++  }
++
++  load(): void {
++    this.svc.getTenantSetup(this.tenantId()).subscribe((res) => {
++      this.setup.set(res);
++      this.policyForm = {
++        superadminAllowedMode: res.policy.superadminAllowedMode,
++        allowSystemFallback: res.policy.allowSystemFallback,
++        monthlyEmailLimit: res.policy.monthlyEmailLimit,
++        monthlySmsLimit: res.policy.monthlySmsLimit,
++      };
++      const email = res.providers.find((p) => p.channel === 'Email') ?? null;
++      const sms = res.providers.find((p) => p.channel === 'Sms') ?? null;
++      this.emailProvider.set(email);
++      this.smsProvider.set(sms);
++      if (email) {
++        this.emailForm.providerName = email.providerName;
++        this.emailForm.senderIdentity = email.senderIdentity;
++      }
++      if (sms) {
++        this.smsForm.providerName = sms.providerName;
++        this.smsForm.senderIdentity = sms.senderIdentity;
++      }
++    });
++  }
++
++  savePolicy(): void {
++    this.busy.set(true);
++    this.svc.updateTenantPolicy(this.tenantId(), this.policyForm).subscribe({
++      next: () => {
++        this.busy.set(false);
++        this.notification.success('Tenant notification policy saved.');
++        this.load();
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++
++  saveProvider(channel: 'Email' | 'Sms'): void {
++    const f = channel === 'Email' ? this.emailForm : this.smsForm;
++    this.busy.set(true);
++    this.svc.saveTenantProvider(this.tenantId(), channel, {
++      providerName: f.providerName,
++      apiKey: f.apiKey || undefined,
++      senderIdentity: f.senderIdentity,
++    }).subscribe({
++      next: (r) => {
++        this.busy.set(false);
++        f.apiKey = '';
++        this.notification.success(`Tenant ${channel} provider saved (${r.maskedKey}).`);
++        this.load();
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++
++  testProvider(channel: 'Email' | 'Sms'): void {
++    const recipient = window.prompt(channel === 'Email' ? 'Test recipient email:' : 'Test phone (+2519... / 09...):');
++    if (!recipient?.trim()) return;
++    this.busy.set(true);
++    this.svc.testTenantProvider(this.tenantId(), channel, recipient.trim()).subscribe({
++      next: (r) => {
++        this.busy.set(false);
++        if (r.success) this.notification.success(`Tenant ${channel} test succeeded!`);
++        else this.notification.error(`Tenant ${channel} test failed: ${r.errorMessage ?? r.errorCode}`);
++        this.load();
++      },
++      error: () => this.busy.set(false),
++    });
++  }
++}
+diff --git a/client/apps/platform-console/src/app/services/notification-providers.service.ts b/client/apps/platform-console/src/app/services/notification-providers.service.ts
+new file mode 100644
+index 0000000..04a27c2
+--- /dev/null
++++ b/client/apps/platform-console/src/app/services/notification-providers.service.ts
+@@ -0,0 +1,120 @@
++import { Injectable, inject } from '@angular/core';
++import { Observable } from 'rxjs';
++import { ApiService } from '@ethelpms/shared/core';
++
++export interface ProviderSummaryDto {
++  id: string;
++  channel: 'Email' | 'Sms';
++  providerName: string;
++  maskedKey: string;
++  senderIdentity: string;
++  senderDisplayName?: string | null;
++  isActive: boolean;
++  lastTestedAt?: string | null;
++  lastTestStatus?: string | null;
++  lastErrorMessage?: string | null;
++  updatedAt: string;
++}
++
++export interface UpsertProviderPayload {
++  providerName: string;
++  apiKey?: string;
++  senderIdentity: string;
++  senderDisplayName?: string;
++  extraConfig?: Record<string, string>;
++}
++
++export interface ProviderTestResult {
++  success: boolean;
++  providerMessageId?: string | null;
++  smsSegments: number;
++  errorCode?: string | null;
++  errorMessage?: string | null;
++}
++
++export interface TenantNotificationPolicyDto {
++  superadminAllowedMode: 'InAppOnly' | 'EmailOnly' | 'SmsOnly' | 'EmailAndSms';
++  tenantSelectedMode: string;
++  allowSystemFallback: boolean;
++  monthlyEmailLimit: number;
++  monthlySmsLimit: number;
++  quietHoursStart?: string | null;
++  quietHoursEnd?: string | null;
++  defaultLanguage: string;
++}
++
++export interface DeliveryLogDto {
++  id: string;
++  channel: string;
++  providerName: string;
++  usedSystemDefault: boolean;
++  recipientMasked: string;
++  eventType: string;
++  status: string;
++  providerMessageId?: string | null;
++  smsSegments: number;
++  errorCode?: string | null;
++  errorMessage?: string | null;
++  createdAt: string;
++}
++
++export interface TenantNotificationSetupResponse {
++  providers: ProviderSummaryDto[];
++  policy: TenantNotificationPolicyDto;
++  stats: {
++    emailsSent30d: number;
++    smsSent30d: number;
++    smsSegments30d: number;
++    failed30d: number;
++  };
++  recentLogs: DeliveryLogDto[];
++}
++
++@Injectable({ providedIn: 'root' })
++export class NotificationProvidersService {
++  private readonly api = inject(ApiService);
++
++  listSystemProviders(): Observable<ProviderSummaryDto[]> {
++    return this.api.get<ProviderSummaryDto[]>('/platform/notification-providers/system');
++  }
++
++  saveSystemProvider(channel: 'Email' | 'Sms', payload: UpsertProviderPayload): Observable<{ success: boolean; maskedKey: string }> {
++    return this.api.put(`/platform/notification-providers/system/${channel}`, payload);
++  }
++
++  testSystemProvider(channel: 'Email' | 'Sms', recipient: string): Observable<ProviderTestResult> {
++    return this.api.post(`/platform/notification-providers/system/${channel}/test`, { recipient });
++  }
++
++  getTenantSetup(tenantId: string): Observable<TenantNotificationSetupResponse> {
++    return this.api.get<TenantNotificationSetupResponse>(`/platform/notification-providers/tenants/${tenantId}`);
++  }
++
++  saveTenantProvider(
++    tenantId: string,
++    channel: 'Email' | 'Sms',
++    payload: UpsertProviderPayload
++  ): Observable<{ success: boolean; maskedKey: string }> {
++    return this.api.put(`/platform/notification-providers/tenants/${tenantId}/providers/${channel}`, payload);
++  }
++
++  testTenantProvider(
++    tenantId: string,
++    channel: 'Email' | 'Sms',
++    recipient: string
++  ): Observable<ProviderTestResult> {
++    return this.api.post(`/platform/notification-providers/tenants/${tenantId}/providers/${channel}/test`, { recipient });
++  }
++
++  updateTenantPolicy(
++    tenantId: string,
++    payload: {
++      superadminAllowedMode: string;
++      allowSystemFallback: boolean;
++      monthlyEmailLimit: number;
++      monthlySmsLimit: number;
++    }
++  ): Observable<{ success: boolean }> {
++    return this.api.put(`/platform/notification-providers/tenants/${tenantId}/policy`, payload);
++  }
++}
+diff --git a/client/apps/web/src/app/app.routes.ts b/client/apps/web/src/app/app.routes.ts
+index 48312c1..c079c4c 100644
+--- a/client/apps/web/src/app/app.routes.ts
++++ b/client/apps/web/src/app/app.routes.ts
+@@ -83,6 +83,10 @@ export const routes: Routes = [
+         path: 'settings/organization',
+         loadComponent: () => import('@ethelpms/modules/identity').then(m => m.OrganizationSettingsComponent)
+       },
++      {
++        path: 'settings/notifications',
++        loadComponent: () => import('./pages/settings/org-notification-settings.component')
++      },
+ 
+       // ── Phase 2: Projects module ─────────────────────────────────────
+       {
+diff --git a/client/apps/web/src/app/pages/settings/org-notification-settings.component.ts b/client/apps/web/src/app/pages/settings/org-notification-settings.component.ts
+new file mode 100644
+index 0000000..bfa81be
+--- /dev/null
++++ b/client/apps/web/src/app/pages/settings/org-notification-settings.component.ts
+@@ -0,0 +1,168 @@
++import { Component, OnInit, inject, signal } from '@angular/core';
++import { CommonModule } from '@angular/common';
++import { FormsModule } from '@angular/forms';
++import { MatCardModule } from '@angular/material/card';
++import { MatButtonModule } from '@angular/material/button';
++import { MatFormFieldModule } from '@angular/material/form-field';
++import { MatInputModule } from '@angular/material/input';
++import { MatSelectModule } from '@angular/material/select';
++import { MatProgressBarModule } from '@angular/material/progress-bar';
++import { ApiService } from '@ethelpms/shared/core';
++import { NotificationService } from '@ethelpms/shared/ui';
++
++interface OrgNotificationSettingsDto {
++  superadminAllowedMode: string;
++  tenantSelectedMode: string;
++  allowSystemFallback: boolean;
++  monthlyEmailLimit: number;
++  monthlySmsLimit: number;
++  quietHoursStart?: string | null;
++  quietHoursEnd?: string | null;
++  defaultLanguage: string;
++  emailsUsedThisMonth: number;
++  smsUsedThisMonth: number;
++  emailProvider?: string | null;
++  smsProvider?: string | null;
++}
++
++@Component({
++  selector: 'app-org-notification-settings',
++  standalone: true,
++  imports: [
++    CommonModule,
++    FormsModule,
++    MatCardModule,
++    MatButtonModule,
++    MatFormFieldModule,
++    MatInputModule,
++    MatSelectModule,
++    MatProgressBarModule,
++  ],
++  template: `
++    <div class="org-notif-settings">
++      <h1>Organization Notification Settings</h1>
++      <p class="subtitle">Choose how your organization receives Email and SMS alerts, quiet hours, and language.</p>
++
++      @if (settings(); as s) {
++        <!-- Read-only Provider Health & Usage -->
++        <div class="grid-2">
++          <mat-card class="panel">
++            <h3>Active Delivery Channels</h3>
++            <p>Email Gateway: <strong>{{ s.emailProvider ? (s.emailProvider + ' (Active)') : (s.allowSystemFallback ? 'Platform Default' : 'Not Configured') }}</strong></p>
++            <p>SMS Gateway: <strong>{{ s.smsProvider ? (s.smsProvider + ' (Active)') : (s.allowSystemFallback ? 'Platform Default' : 'Not Configured') }}</strong></p>
++            <small class="muted">Allowed Tier: {{ s.superadminAllowedMode }} · Contact Platform Support to change gateway credentials.</small>
++          </mat-card>
++
++          <mat-card class="panel">
++            <h3>Monthly Usage</h3>
++            <div class="usage-row">
++              <span>Emails: {{ s.emailsUsedThisMonth }} / {{ s.monthlyEmailLimit }}</span>
++              <mat-progress-bar mode="determinate" [value]="s.monthlyEmailLimit ? (s.emailsUsedThisMonth / s.monthlyEmailLimit) * 100 : 0" />
++            </div>
++            <div class="usage-row">
++              <span>SMS: {{ s.smsUsedThisMonth }} / {{ s.monthlySmsLimit }}</span>
++              <mat-progress-bar mode="determinate" [value]="s.monthlySmsLimit ? (s.smsUsedThisMonth / s.monthlySmsLimit) * 100 : 0" />
++            </div>
++          </mat-card>
++        </div>
++
++        <!-- Channel Mode & Quiet Hours -->
++        <mat-card class="panel">
++          <h3>Channel Mode &amp; Preferences</h3>
++          <div class="form-grid">
++            <mat-form-field appearance="outline">
++              <mat-label>Active Notification Mode</mat-label>
++              <mat-select [(ngModel)]="form.tenantSelectedMode">
++                <mat-option value="InAppOnly">In-App Only</mat-option>
++                <mat-option value="EmailOnly" [disabled]="!allowsEmail(s.superadminAllowedMode)">Email Only</mat-option>
++                <mat-option value="SmsOnly" [disabled]="!allowsSms(s.superadminAllowedMode)">SMS Only</mat-option>
++                <mat-option value="Both" [disabled]="s.superadminAllowedMode !== 'EmailAndSms'">Both Email &amp; SMS</mat-option>
++              </mat-select>
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Default Language</mat-label>
++              <mat-select [(ngModel)]="form.defaultLanguage">
++                <mat-option value="en">English</mat-option>
++                <mat-option value="am">አማርኛ (Amharic)</mat-option>
++              </mat-select>
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Quiet Hours Start (EAT, HH:MM)</mat-label>
++              <input matInput [(ngModel)]="form.quietHoursStart" placeholder="21:00" />
++            </mat-form-field>
++
++            <mat-form-field appearance="outline">
++              <mat-label>Quiet Hours End (EAT, HH:MM)</mat-label>
++              <input matInput [(ngModel)]="form.quietHoursEnd" placeholder="07:00" />
++            </mat-form-field>
++          </div>
++
++          <button mat-flat-button color="primary" (click)="save()" [disabled]="saving()">Save Notification Settings</button>
++        </mat-card>
++      }
++    </div>
++  `,
++  styles: [`
++    .org-notif-settings { display: flex; flex-direction: column; gap: 18px; max-width: 960px; }
++    h1 { margin: 0; font-size: 24px; font-weight: 600; }
++    .subtitle { margin: 0; opacity: 0.7; }
++    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
++    .panel { padding: 20px; }
++    .panel h3 { margin: 0 0 12px; font-size: 16px; }
++    .usage-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 14px; }
++    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 12px; }
++    .muted { opacity: 0.7; }
++  `],
++})
++export default class OrgNotificationSettingsComponent implements OnInit {
++  private readonly api = inject(ApiService);
++  private readonly notification = inject(NotificationService);
++
++  readonly settings = signal<OrgNotificationSettingsDto | null>(null);
++  readonly saving = signal(false);
++
++  form = {
++    tenantSelectedMode: 'EmailOnly',
++    quietHoursStart: '21:00',
++    quietHoursEnd: '07:00',
++    defaultLanguage: 'en',
++  };
++
++  ngOnInit(): void {
++    this.api.get<OrgNotificationSettingsDto>('/notifications/org-settings').subscribe((res) => {
++      this.settings.set(res);
++      this.form = {
++        tenantSelectedMode: res.tenantSelectedMode,
++        quietHoursStart: res.quietHoursStart ?? '',
++        quietHoursEnd: res.quietHoursEnd ?? '',
++        defaultLanguage: res.defaultLanguage ?? 'en',
++      };
++    });
++  }
++
++  allowsEmail(allowed: string): boolean {
++    return allowed === 'EmailOnly' || allowed === 'EmailAndSms';
++  }
++
++  allowsSms(allowed: string): boolean {
++    return allowed === 'SmsOnly' || allowed === 'EmailAndSms';
++  }
++
++  save(): void {
++    this.saving.set(true);
++    this.api.put('/notifications/org-settings', {
++      tenantSelectedMode: this.form.tenantSelectedMode,
++      quietHoursStart: this.form.quietHoursStart || null,
++      quietHoursEnd: this.form.quietHoursEnd || null,
++      defaultLanguage: this.form.defaultLanguage,
++    }).subscribe({
++      next: () => {
++        this.saving.set(false);
++        this.notification.success('Organization notification settings updated.');
++      },
++      error: () => this.saving.set(false),
++    });
++  }
++}

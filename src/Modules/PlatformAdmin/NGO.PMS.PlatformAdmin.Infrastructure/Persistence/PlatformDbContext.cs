@@ -11,6 +11,8 @@ public class PlatformDbContext : DbContext, IPlatformDbContext
     public DbSet<TenantModule> TenantModules => Set<TenantModule>();
     public DbSet<TenantAccessKey> AccessKeys => Set<TenantAccessKey>();
     public DbSet<ProvisioningLog> ProvisioningLogs => Set<ProvisioningLog>();
+    public DbSet<TenantActivationKey> ActivationKeys => Set<TenantActivationKey>();
+    public DbSet<TrialPolicy> TrialPolicies => Set<TrialPolicy>();
 
     public PlatformDbContext(DbContextOptions<PlatformDbContext> options) : base(options) { }
 

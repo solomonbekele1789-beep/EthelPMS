@@ -10,5 +10,7 @@ public interface IPlatformDbContext
     DbSet<TenantModule> TenantModules { get; }
     DbSet<TenantAccessKey> AccessKeys { get; }
     DbSet<ProvisioningLog> ProvisioningLogs { get; }
+    DbSet<TenantActivationKey> ActivationKeys { get; }
+    DbSet<TrialPolicy> TrialPolicies { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

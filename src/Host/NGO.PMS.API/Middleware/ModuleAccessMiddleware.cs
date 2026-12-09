@@ -1,3 +1,4 @@
+using NGO.PMS.PlatformAdmin.Application.Abstractions;
 using NGO.PMS.SharedKernel.Authorization;
 using NGO.PMS.SharedKernel.MultiTenancy;
 
@@ -59,6 +60,12 @@ public sealed class ModuleAccessMiddleware(RequestDelegate next)
         ["partnerships"] = "partnerships",
         ["system-reports"] = "system-reports",
         ["import-export"] = "import-export",
+        ["cash-bank"] = "cash-bank",
+        ["governance"] = "governance",
+        ["hr"] = "hr",
+        ["administration"] = "administration",
+        ["travel"] = "travel",
+        ["field-ops"] = "field-ops",
     };
 
     internal static IReadOnlyCollection<string> AllModuleNames =>
@@ -70,6 +77,23 @@ public sealed class ModuleAccessMiddleware(RequestDelegate next)
 
         if (moduleName is not null)
         {
+            var maintenanceState = context.RequestServices.GetService<IPlatformMaintenanceState>();
+            if (maintenanceState is not null && await maintenanceState.IsModuleGloballyDisabledAsync(moduleName, context.RequestAborted))
+            {
+                var customMsg = await maintenanceState.GetModuleMaintenanceMessageAsync(moduleName, context.RequestAborted);
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    success = false,
+                    code = "MODULE_MAINTENANCE",
+                    message = string.IsNullOrWhiteSpace(customMsg)
+                        ? $"Module '{moduleName}' is temporarily unavailable for platform maintenance."
+                        : customMsg
+                });
+                return;
+            }
+
             var tenantAccessor = context.RequestServices.GetService<ITenantContextAccessor>();
             var tenant = tenantAccessor?.CurrentTenant;
 

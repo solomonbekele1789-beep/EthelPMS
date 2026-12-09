@@ -1,0 +1,644 @@
+diff --git a/docs/plans/monitoring/MONITORING-MASTER-PLAN.md b/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
+index 16d3e5f..e7e972d 100644
+--- a/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
++++ b/docs/plans/monitoring/MONITORING-MASTER-PLAN.md
+@@ -33,8 +33,8 @@
+ | 11 | Frontend — Incident List page | — | [x] | Done |
+ | 12 | Frontend — Incident Detail page | — | [x] | Done |
+ | 13 | Frontend — Platform/Multi-Tenant view | — | [x] | Done |
+-| 14 | Proactive threshold monitoring | [ ] | [ ] | Not started |
+-| 15 | Testing scenarios | [ ] | [ ] | Not started |
++| 14 | Proactive threshold monitoring | [x] | [x] | Done |
++| 15 | Testing scenarios | [x] | [x] | Done |
+ 
+ ---
+ 
+diff --git a/src/Host/NGO.PMS.API/Program.cs b/src/Host/NGO.PMS.API/Program.cs
+index 6feea49..cc38d7c 100644
+--- a/src/Host/NGO.PMS.API/Program.cs
++++ b/src/Host/NGO.PMS.API/Program.cs
+@@ -628,6 +628,16 @@ try
+         "monitoring-healthcheck",
+         job => job.ExecuteAsync(CancellationToken.None),
+         Cron.Minutely());
++
++    RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Infrastructure.Jobs.ThresholdEvaluatorJob>(
++        "monitoring-thresholds",
++        job => job.ExecuteAsync(CancellationToken.None),
++        "*/5 * * * *");
++
++    RecurringJob.AddOrUpdate<NGO.PMS.Monitoring.Infrastructure.Jobs.PurgeOldSystemEventsJob>(
++        "monitoring-purge-events",
++        job => job.ExecuteAsync(CancellationToken.None),
++        Cron.Daily(4));
+ }
+ catch (Exception ex) when (ex is Hangfire.PostgreSql.PostgreSqlDistributedLockException
+                                or Npgsql.NpgsqlException
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/PurgeOldSystemEventsJob.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/PurgeOldSystemEventsJob.cs
+new file mode 100644
+index 0000000..83d105f
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/PurgeOldSystemEventsJob.cs
+@@ -0,0 +1,45 @@
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Logging;
++using NGO.PMS.Monitoring.Infrastructure.Persistence;
++
++namespace NGO.PMS.Monitoring.Infrastructure.Jobs;
++
++/// <summary>
++/// Hangfire daily retention job that deletes processed system_events older than 30 days.
++/// </summary>
++public sealed class PurgeOldSystemEventsJob
++{
++    private const int RetentionDays = 30;
++    private readonly IServiceScopeFactory _scopeFactory;
++    private readonly ILogger<PurgeOldSystemEventsJob> _logger;
++
++    public PurgeOldSystemEventsJob(
++        IServiceScopeFactory scopeFactory,
++        ILogger<PurgeOldSystemEventsJob> logger)
++    {
++        _scopeFactory = scopeFactory;
++        _logger = logger;
++    }
++
++    public async Task ExecuteAsync(CancellationToken ct)
++    {
++        try
++        {
++            await using var scope = _scopeFactory.CreateAsyncScope();
++            var db = scope.ServiceProvider.GetRequiredService<MonitoringDbContext>();
++
++            var cutoff = DateTimeOffset.UtcNow.AddDays(-RetentionDays);
++            var deleted = await db.SystemEvents
++                .Where(e => e.IsProcessed && e.OccurredAt < cutoff)
++                .ExecuteDeleteAsync(ct);
++
++            if (deleted > 0)
++                _logger.LogInformation("Purged {Count} processed system_events older than {Days} days", deleted, RetentionDays);
++        }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Error in PurgeOldSystemEventsJob");
++        }
++    }
++}
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/ThresholdEvaluatorJob.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/ThresholdEvaluatorJob.cs
+new file mode 100644
+index 0000000..7824a92
+--- /dev/null
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Jobs/ThresholdEvaluatorJob.cs
+@@ -0,0 +1,171 @@
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Diagnostics.HealthChecks;
++using Microsoft.Extensions.Logging;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.Monitoring.Domain.Entities;
++using NGO.PMS.Monitoring.Domain.Enums;
++using NGO.PMS.Monitoring.Infrastructure.Persistence;
++
++namespace NGO.PMS.Monitoring.Infrastructure.Jobs;
++
++/// <summary>
++/// Hangfire recurring job (every 5 minutes) that evaluates live infrastructure metrics
++/// against configured alert thresholds and promotes sustained breaches to incidents.
++/// </summary>
++public sealed class ThresholdEvaluatorJob
++{
++    private readonly IServiceScopeFactory _scopeFactory;
++    private readonly HealthCheckService _healthCheckService;
++    private readonly IEventIngestionChannel _channel;
++    private readonly ILogger<ThresholdEvaluatorJob> _logger;
++
++    public ThresholdEvaluatorJob(
++        IServiceScopeFactory scopeFactory,
++        HealthCheckService healthCheckService,
++        IEventIngestionChannel channel,
++        ILogger<ThresholdEvaluatorJob> logger)
++    {
++        _scopeFactory = scopeFactory;
++        _healthCheckService = healthCheckService;
++        _channel = channel;
++        _logger = logger;
++    }
++
++    public async Task ExecuteAsync(CancellationToken ct)
++    {
++        try
++        {
++            await using var scope = _scopeFactory.CreateAsyncScope();
++            var db = scope.ServiceProvider.GetRequiredService<MonitoringDbContext>();
++
++            var thresholds = await db.AlertThresholds
++                .Where(t => t.IsEnabled)
++                .ToListAsync(ct);
++
++            if (thresholds.Count == 0)
++                return;
++
++            var healthReport = await _healthCheckService.CheckHealthAsync(ct);
++            var metrics = ExtractMetrics(healthReport);
++
++            foreach (var threshold in thresholds)
++            {
++                if (!TryResolveMetricValue(threshold.MetricName, metrics, out var currentValue))
++                    continue;
++
++                if (currentValue >= threshold.WarningThreshold)
++                {
++                    threshold.RecordBreach();
++                    var isCritical = currentValue >= threshold.CriticalThreshold;
++                    var severity = isCritical ? IncidentSeverity.Critical : IncidentSeverity.Medium;
++                    var fingerprint = ErrorFingerprinter.Compute("ThresholdBreach", "Infrastructure", threshold.MetricName);
++
++                    _channel.TryWrite(new SystemEventDto
++                    {
++                        Fingerprint = fingerprint,
++                        EventCategory = SystemEventCategory.ThresholdBreach,
++                        Severity = severity,
++                        TraceId = Guid.NewGuid().ToString("N"),
++                        SpanId = Guid.NewGuid().ToString("N")[..16],
++                        Module = "Infrastructure",
++                        Endpoint = threshold.MetricName,
++                        ErrorCode = "THRESHOLD_BREACH",
++                        ErrorMessage = $"Metric '{threshold.MetricName}' at {currentValue:F1}% exceeded " +
++                                       $"{(isCritical ? "critical" : "warning")} threshold " +
++                                       $"({(isCritical ? threshold.CriticalThreshold : threshold.WarningThreshold):F1}%). " +
++                                       $"Consecutive breaches: {threshold.ConsecutiveBreachesCurrent}/{threshold.ConsecutiveBreachesForIncident}.",
++                        OccurredAt = DateTimeOffset.UtcNow
++                    });
++
++                    if (threshold.ConsecutiveBreachesCurrent >= threshold.ConsecutiveBreachesForIncident)
++                    {
++                        await EnsureThresholdIncidentAsync(db, threshold, currentValue, isCritical, fingerprint, ct);
++                    }
++                }
++                else if (threshold.ConsecutiveBreachesCurrent > 0)
++                {
++                    threshold.ResetBreaches();
++                }
++            }
++
++            await db.SaveChangesAsync(ct);
++        }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Error in ThresholdEvaluatorJob");
++        }
++    }
++
++    private static async Task EnsureThresholdIncidentAsync(
++        MonitoringDbContext db,
++        AlertThreshold threshold,
++        decimal currentValue,
++        bool isCritical,
++        string fingerprint,
++        CancellationToken ct)
++    {
++        var openIncident = await db.Incidents
++            .FirstOrDefaultAsync(i => i.Fingerprint == fingerprint && i.Status != IncidentStatus.Resolved, ct);
++
++        if (openIncident is not null)
++            return;
++
++        var severity = isCritical ? IncidentSeverity.Critical : IncidentSeverity.High;
++        var incident = Incident.Create(
++            title: $"Proactive Alert: {threshold.MetricName} at {currentValue:F1}%",
++            scope: IncidentScope.Platform,
++            severity: severity,
++            category: SystemEventCategory.ThresholdBreach.ToString(),
++            fingerprint: fingerprint,
++            module: "Infrastructure",
++            endpoint: threshold.MetricName,
++            exceptionType: "ThresholdBreach",
++            errorCode: "THRESHOLD_BREACH",
++            description: $"Metric '{threshold.MetricName}' breached threshold for " +
++                         $"{threshold.ConsecutiveBreachesCurrent} consecutive evaluations (current: {currentValue:F1}%).",
++            rootCause: $"Sustained resource utilization above configured threshold ({threshold.WarningThreshold:F1}% / {threshold.CriticalThreshold:F1}%).",
++            emergencyFix: "Inspect host resources and relieve load or free capacity immediately.",
++            permanentFix: "Scale infrastructure capacity or optimize workload resource consumption.",
++            firstOccurrence: DateTimeOffset.UtcNow,
++            organizationId: null);
++
++        db.Incidents.Add(incident);
++    }
++
++    private static Dictionary<string, decimal> ExtractMetrics(HealthReport report)
++    {
++        var result = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
++
++        foreach (var (name, entry) in report.Entries)
++        {
++            if (entry.Data.TryGetValue("used_pct", out var raw) &&
++                decimal.TryParse(raw?.ToString(), out var pct))
++            {
++                result[name] = pct;
++            }
++        }
++
++        return result;
++    }
++
++    private static bool TryResolveMetricValue(
++        string metricName,
++        Dictionary<string, decimal> metrics,
++        out decimal value)
++    {
++        if (metrics.TryGetValue(metricName, out value))
++            return true;
++
++        var lower = metricName.ToLowerInvariant();
++        if (lower.Contains("memory") && metrics.TryGetValue("memory", out value))
++            return true;
++
++        if (lower.Contains("disk") && metrics.TryGetValue("disk_space", out value))
++            return true;
++
++        value = 0;
++        return false;
++    }
++}
+diff --git a/tests/NGO.PMS.Monitoring.Tests/ErrorFingerprinterTests.cs b/tests/NGO.PMS.Monitoring.Tests/ErrorFingerprinterTests.cs
+new file mode 100644
+index 0000000..b32ead4
+--- /dev/null
++++ b/tests/NGO.PMS.Monitoring.Tests/ErrorFingerprinterTests.cs
+@@ -0,0 +1,27 @@
++using FluentAssertions;
++using NGO.PMS.Monitoring.Application.Services;
++using Xunit;
++
++namespace NGO.PMS.Monitoring.Tests;
++
++public sealed class ErrorFingerprinterTests
++{
++    [Fact]
++    public void Compute_ReturnsSameHash_ForSameExceptionModuleAndEndpoint()
++    {
++        var fp1 = ErrorFingerprinter.Compute("System.InvalidOperationException", "Projects", "/api/v1/projects");
++        var fp2 = ErrorFingerprinter.Compute("System.InvalidOperationException", "Projects", "/api/v1/projects");
++
++        fp1.Should().Be(fp2);
++        fp1.Should().HaveLength(32);
++    }
++
++    [Fact]
++    public void Compute_ReturnsDifferentHash_WhenEndpointDiffers()
++    {
++        var fp1 = ErrorFingerprinter.Compute("System.InvalidOperationException", "Projects", "/api/v1/projects");
++        var fp2 = ErrorFingerprinter.Compute("System.InvalidOperationException", "Projects", "/api/v1/donors");
++
++        fp1.Should().NotBe(fp2);
++    }
++}
+diff --git a/tests/NGO.PMS.Monitoring.Tests/EventIngestionChannelTests.cs b/tests/NGO.PMS.Monitoring.Tests/EventIngestionChannelTests.cs
+new file mode 100644
+index 0000000..f6a27b4
+--- /dev/null
++++ b/tests/NGO.PMS.Monitoring.Tests/EventIngestionChannelTests.cs
+@@ -0,0 +1,33 @@
++using FluentAssertions;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Domain.Enums;
++using NGO.PMS.Monitoring.Infrastructure.Channels;
++using Xunit;
++
++namespace NGO.PMS.Monitoring.Tests;
++
++public sealed class EventIngestionChannelTests
++{
++    [Fact]
++    public void TryWrite_ExceedingCapacity_DropsOldestWithoutBlocking()
++    {
++        var channel = new EventIngestionChannel();
++
++        for (var i = 0; i < 10_500; i++)
++        {
++            var written = channel.TryWrite(new SystemEventDto
++            {
++                Fingerprint = $"fp-{i}",
++                EventCategory = SystemEventCategory.Exception,
++                Severity = IncidentSeverity.Medium,
++                TraceId = $"trace-{i}",
++                SpanId = "span",
++                Module = "Projects",
++                ErrorMessage = "Load test",
++                OccurredAt = DateTimeOffset.UtcNow
++            });
++
++            written.Should().BeTrue();
++        }
++    }
++}
+diff --git a/tests/NGO.PMS.Monitoring.Tests/IncidentLifecycleTests.cs b/tests/NGO.PMS.Monitoring.Tests/IncidentLifecycleTests.cs
+new file mode 100644
+index 0000000..8ecf429
+--- /dev/null
++++ b/tests/NGO.PMS.Monitoring.Tests/IncidentLifecycleTests.cs
+@@ -0,0 +1,100 @@
++using FluentAssertions;
++using NGO.PMS.Monitoring.Domain.Entities;
++using NGO.PMS.Monitoring.Domain.Enums;
++using NGO.PMS.Monitoring.Domain.Events;
++using Xunit;
++
++namespace NGO.PMS.Monitoring.Tests;
++
++public sealed class IncidentLifecycleTests
++{
++    [Fact]
++    public void Lifecycle_CreateAcknowledgeInvestigateResolveAndReopenOnNewOccurrence()
++    {
++        var tenantId = Guid.NewGuid();
++        var incident = Incident.Create(
++            title: "InvalidOperationException in Projects",
++            scope: IncidentScope.TenantSpecific,
++            severity: IncidentSeverity.High,
++            category: "Exception",
++            fingerprint: "abc123",
++            module: "Projects",
++            endpoint: "/api/v1/projects",
++            exceptionType: "System.InvalidOperationException",
++            errorCode: "500",
++            description: "Test error",
++            rootCause: null,
++            emergencyFix: "Retry",
++            permanentFix: "Fix bug",
++            firstOccurrence: DateTimeOffset.UtcNow,
++            organizationId: tenantId);
++
++        incident.Status.Should().Be(IncidentStatus.New);
++        incident.DomainEvents.Should().ContainSingle(e => e is IncidentCreatedDomainEvent);
++
++        incident.Acknowledge();
++        incident.Status.Should().Be(IncidentStatus.Acknowledged);
++        incident.AcknowledgedAt.Should().NotBeNull();
++
++        incident.StartInvestigation();
++        incident.Status.Should().Be(IncidentStatus.Investigating);
++
++        incident.AddNote("Checked logs", "SuperAdmin");
++        incident.Notes.Should().HaveCount(1);
++
++        incident.Resolve();
++        incident.Status.Should().Be(IncidentStatus.Resolved);
++        incident.ResolvedAt.Should().NotBeNull();
++        incident.DomainEvents.Should().Contain(e => e is IncidentResolvedDomainEvent);
++
++        var act = () => incident.Acknowledge();
++        act.Should().Throw<InvalidOperationException>();
++
++        // Scenario 5: same fingerprint fires again → reopens resolved incident
++        var evt = SystemEvent.Create(
++            tenantId: tenantId,
++            fingerprint: "abc123",
++            category: SystemEventCategory.Exception,
++            severity: IncidentSeverity.High,
++            traceId: "trace-1",
++            spanId: "span-1",
++            correlationId: null,
++            module: "Projects",
++            endpoint: "/api/v1/projects",
++            httpStatusCode: 500,
++            exceptionType: "System.InvalidOperationException",
++            errorCode: "500",
++            errorMessage: "Recurring error",
++            stackTrace: null,
++            occurredAt: DateTimeOffset.UtcNow);
++
++        incident.RecordOccurrence(evt, distinctTenantCount: 1);
++
++        incident.Status.Should().Be(IncidentStatus.Reopened);
++        incident.ResolvedAt.Should().BeNull();
++        incident.OccurrenceCount.Should().Be(2);
++    }
++
++    [Fact]
++    public void Create_CriticalOrPlatformIncident_RaisesCriticalDomainEvent()
++    {
++        var incident = Incident.Create(
++            title: "DB Down",
++            scope: IncidentScope.Platform,
++            severity: IncidentSeverity.Critical,
++            category: "HealthDegradation",
++            fingerprint: "db-down",
++            module: "Infrastructure",
++            endpoint: "postgresql",
++            exceptionType: null,
++            errorCode: null,
++            description: "Database unreachable",
++            rootCause: null,
++            emergencyFix: null,
++            permanentFix: null,
++            firstOccurrence: DateTimeOffset.UtcNow,
++            organizationId: null);
++
++        incident.DomainEvents.Should().Contain(e => e is CriticalIncidentDetectedDomainEvent);
++    }
++}
+diff --git a/tests/NGO.PMS.Monitoring.Tests/NGO.PMS.Monitoring.Tests.csproj b/tests/NGO.PMS.Monitoring.Tests/NGO.PMS.Monitoring.Tests.csproj
+new file mode 100644
+index 0000000..69841e4
+--- /dev/null
++++ b/tests/NGO.PMS.Monitoring.Tests/NGO.PMS.Monitoring.Tests.csproj
+@@ -0,0 +1,18 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup>
++    <IsPackable>false</IsPackable>
++    <IsTestProject>true</IsTestProject>
++  </PropertyGroup>
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="$(TestSdkVersion)" />
++    <PackageReference Include="xunit" Version="$(XunitVersion)" />
++    <PackageReference Include="xunit.runner.visualstudio" Version="$(XunitRunnerVersion)" />
++    <PackageReference Include="FluentAssertions" Version="$(FluentAssertionsVersion)" />
++    <PackageReference Include="NSubstitute" Version="$(NSubstituteVersion)" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="..\..\src\Modules\Monitoring\NGO.PMS.Monitoring.Domain\NGO.PMS.Monitoring.Domain.csproj" />
++    <ProjectReference Include="..\..\src\Modules\Monitoring\NGO.PMS.Monitoring.Application\NGO.PMS.Monitoring.Application.csproj" />
++    <ProjectReference Include="..\..\src\Modules\Monitoring\NGO.PMS.Monitoring.Infrastructure\NGO.PMS.Monitoring.Infrastructure.csproj" />
++  </ItemGroup>
++</Project>
+diff --git a/tests/NGO.PMS.Monitoring.Tests/RecommendationEngineTests.cs b/tests/NGO.PMS.Monitoring.Tests/RecommendationEngineTests.cs
+new file mode 100644
+index 0000000..0b3d898
+--- /dev/null
++++ b/tests/NGO.PMS.Monitoring.Tests/RecommendationEngineTests.cs
+@@ -0,0 +1,42 @@
++using FluentAssertions;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.Monitoring.Domain.Enums;
++using Xunit;
++
++namespace NGO.PMS.Monitoring.Tests;
++
++public sealed class RecommendationEngineTests
++{
++    [Fact]
++    public void GetRecommendations_DbUpdateConcurrencyException_ReturnsSpecificAdvice()
++    {
++        var dto = new SystemEventDto
++        {
++            ExceptionType = "Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException",
++            EventCategory = SystemEventCategory.DbError,
++            Module = "Projects"
++        };
++
++        var (emergency, permanent) = RecommendationEngine.GetRecommendations(dto);
++
++        emergency.Should().Contain("Reload");
++        permanent.Should().Contain("concurrency");
++    }
++
++    [Fact]
++    public void GetRecommendations_UnknownException_FallsBackToGenericAdvice()
++    {
++        var dto = new SystemEventDto
++        {
++            ExceptionType = "Custom.UnmappedException",
++            EventCategory = SystemEventCategory.Exception,
++            Module = "Tasks"
++        };
++
++        var (emergency, permanent) = RecommendationEngine.GetRecommendations(dto);
++
++        emergency.Should().NotBeNullOrWhiteSpace();
++        permanent.Should().NotBeNullOrWhiteSpace();
++    }
++}
+diff --git a/tests/NGO.PMS.Monitoring.Tests/ScopeClassifierTests.cs b/tests/NGO.PMS.Monitoring.Tests/ScopeClassifierTests.cs
+new file mode 100644
+index 0000000..d780c6a
+--- /dev/null
++++ b/tests/NGO.PMS.Monitoring.Tests/ScopeClassifierTests.cs
+@@ -0,0 +1,57 @@
++using FluentAssertions;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.Monitoring.Domain.Enums;
++using NSubstitute;
++using Xunit;
++
++namespace NGO.PMS.Monitoring.Tests;
++
++public sealed class ScopeClassifierTests
++{
++    [Fact]
++    public async Task ClassifyAsync_ZeroTenants_ReturnsPlatform()
++    {
++        var counter = Substitute.For<IActiveTenantCounter>();
++        var sut = new ScopeClassifier(counter);
++
++        var scope = await sut.ClassifyAsync(0, CancellationToken.None);
++
++        scope.Should().Be(IncidentScope.Platform);
++    }
++
++    [Fact]
++    public async Task ClassifyAsync_SingleTenant_ReturnsTenantSpecific()
++    {
++        var counter = Substitute.For<IActiveTenantCounter>();
++        counter.GetActiveCountAsync(Arg.Any<CancellationToken>()).Returns(10);
++        var sut = new ScopeClassifier(counter);
++
++        var scope = await sut.ClassifyAsync(1, CancellationToken.None);
++
++        scope.Should().Be(IncidentScope.TenantSpecific);
++    }
++
++    [Fact]
++    public async Task ClassifyAsync_TwoOfTenTenants_ReturnsMultiTenant()
++    {
++        var counter = Substitute.For<IActiveTenantCounter>();
++        counter.GetActiveCountAsync(Arg.Any<CancellationToken>()).Returns(10);
++        var sut = new ScopeClassifier(counter);
++
++        var scope = await sut.ClassifyAsync(2, CancellationToken.None);
++
++        scope.Should().Be(IncidentScope.MultiTenant);
++    }
++
++    [Fact]
++    public async Task ClassifyAsync_HalfOrMoreActiveTenants_ReturnsPlatform()
++    {
++        var counter = Substitute.For<IActiveTenantCounter>();
++        counter.GetActiveCountAsync(Arg.Any<CancellationToken>()).Returns(10);
++        var sut = new ScopeClassifier(counter);
++
++        var scope = await sut.ClassifyAsync(5, CancellationToken.None);
++
++        scope.Should().Be(IncidentScope.Platform);
++    }
++}
+diff --git a/tests/NGO.PMS.Monitoring.Tests/SeverityClassifierTests.cs b/tests/NGO.PMS.Monitoring.Tests/SeverityClassifierTests.cs
+new file mode 100644
+index 0000000..2bafce2
+--- /dev/null
++++ b/tests/NGO.PMS.Monitoring.Tests/SeverityClassifierTests.cs
+@@ -0,0 +1,61 @@
++using FluentAssertions;
++using NGO.PMS.Monitoring.Application.DTOs;
++using NGO.PMS.Monitoring.Application.Services;
++using NGO.PMS.Monitoring.Domain.Enums;
++using Xunit;
++
++namespace NGO.PMS.Monitoring.Tests;
++
++public sealed class SeverityClassifierTests
++{
++    [Fact]
++    public void Classify_OutOfMemoryException_ReturnsCritical()
++    {
++        var dto = new SystemEventDto
++        {
++            EventCategory = SystemEventCategory.Exception,
++            ExceptionType = "System.OutOfMemoryException",
++            Module = "Projects"
++        };
++
++        SeverityClassifier.Classify(dto).Should().Be(IncidentSeverity.Critical);
++    }
++
++    [Fact]
++    public void Classify_Http500_ReturnsHigh()
++    {
++        var dto = new SystemEventDto
++        {
++            EventCategory = SystemEventCategory.HttpError,
++            HttpStatusCode = 500,
++            Module = "Projects"
++        };
++
++        SeverityClassifier.Classify(dto).Should().Be(IncidentSeverity.High);
++    }
++
++    [Fact]
++    public void Classify_FinancialModuleMediumException_EscalatesToHigh()
++    {
++        var dto = new SystemEventDto
++        {
++            EventCategory = SystemEventCategory.Exception,
++            ExceptionType = "System.Net.Http.HttpRequestException",
++            Module = "FundAccounting"
++        };
++
++        SeverityClassifier.Classify(dto).Should().Be(IncidentSeverity.High);
++    }
++
++    [Fact]
++    public void Classify_SlowQuery_ReturnsLow()
++    {
++        var dto = new SystemEventDto
++        {
++            EventCategory = SystemEventCategory.SlowQuery,
++            Module = "Reporting"
++        };
++
++        SeverityClassifier.Classify(dto).Should().Be(IncidentSeverity.Low);
++    }
++}

@@ -8,4 +8,14 @@ public record UpdateSubscriptionPackageCommand(
     int MaxUsers,
     int MaxProjects,
     string[] IncludedModules,
-    decimal PriceMonthlyUsd) : IRequest;
+    decimal PriceMonthlyUsd,
+    string? Code = null,
+    string? Description = null,
+    string? BadgeText = null,
+    int? SortOrder = null,
+    decimal? PriceAnnualUsd = null,
+    decimal? PriceMonthlyEtb = null,
+    decimal? PriceAnnualEtb = null,
+    int? MaxStorageMb = null,
+    int? ApiRequestsPerMinute = null,
+    bool? IsPublic = null) : IRequest;

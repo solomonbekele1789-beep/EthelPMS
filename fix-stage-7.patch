@@ -1,0 +1,13 @@
+diff --git a/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/IncidentResolvedNotificationHandler.cs b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/IncidentResolvedNotificationHandler.cs
+index 5111400..4c41989 100644
+--- a/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/IncidentResolvedNotificationHandler.cs
++++ b/src/Modules/Notifications/NGO.PMS.Notifications.Application/IntegrationEventHandlers/IncidentResolvedNotificationHandler.cs
+@@ -25,7 +25,7 @@ public sealed class IncidentResolvedNotificationHandler
+         var title = MonitoringNotificationTemplates.IncidentResolvedTitleTemplate
+             .Replace("{incidentNumber}", incidentNumber);
+ 
+-        var body = $"Incident {incidentNumber} ("{notification.Title}") has been marked as resolved.";
++        var body = $"Incident {incidentNumber} ('{notification.Title}') has been marked as resolved.";
+         var actionUrl = $"/system-health/incidents/{notification.IncidentId}";
+         var entityId = notification.IncidentId.ToString();
+ 

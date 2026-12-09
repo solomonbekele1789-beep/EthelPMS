@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="$(TestSdkVersion)" />
+    <PackageReference Include="xunit" Version="$(XunitVersion)" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="$(XunitRunnerVersion)" />
+    <PackageReference Include="FluentAssertions" Version="$(FluentAssertionsVersion)" />
+    <PackageReference Include="NSubstitute" Version="$(NSubstituteVersion)" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Modules\Monitoring\NGO.PMS.Monitoring.Domain\NGO.PMS.Monitoring.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Monitoring\NGO.PMS.Monitoring.Application\NGO.PMS.Monitoring.Application.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Monitoring\NGO.PMS.Monitoring.Infrastructure\NGO.PMS.Monitoring.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

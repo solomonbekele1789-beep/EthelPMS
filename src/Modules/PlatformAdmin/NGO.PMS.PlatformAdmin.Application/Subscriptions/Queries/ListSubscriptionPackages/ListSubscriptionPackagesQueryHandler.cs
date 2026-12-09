@@ -18,9 +18,13 @@ public class ListSubscriptionPackagesQueryHandler : IRequestHandler<ListSubscrip
 
     public async Task<List<SubscriptionPackageDto>> Handle(ListSubscriptionPackagesQuery request, CancellationToken cancellationToken)
     {
-        var packages = await _db.SubscriptionPackages
-            .Where(p => p.IsActive)
-            .OrderBy(p => p.PriceMonthlyUsd)
+        var query = _db.SubscriptionPackages.AsQueryable();
+        if (!request.IncludeArchived)
+            query = query.Where(p => p.IsActive && !p.IsArchived);
+
+        var packages = await query
+            .OrderBy(p => p.SortOrder)
+            .ThenBy(p => p.PriceMonthlyUsd)
             .ToListAsync(cancellationToken);
 
         return _mapper.Map<List<SubscriptionPackageDto>>(packages);

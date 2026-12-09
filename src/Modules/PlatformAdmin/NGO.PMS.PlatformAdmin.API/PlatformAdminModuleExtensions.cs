@@ -43,6 +43,15 @@ public static class PlatformAdminModuleExtensions
         // Services
         services.AddScoped<ITenantProvisioningService, TenantProvisioningService>();
         services.AddScoped<ITenantUsageReader, TenantUsageReader>();
+        services.AddScoped<IActivationKeyService, ActivationKeyService>();
+        services.AddSingleton<ITenantCacheInvalidator, TenantCacheInvalidator>();
+        services.AddSingleton<IPlatformMaintenanceState, PlatformMaintenanceState>();
+        services.AddScoped<ITenantSessionRevoker, TenantSessionRevoker>();
+        services.AddScoped<ISupportImpersonationService, SupportImpersonationService>();
+        services.AddHttpClient<IBrevoEmailClient, BrevoEmailClient>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
 
         // Authorization policy for SuperAdmin — strictly platform-level SuperAdmin only
         services.AddAuthorization(options =>

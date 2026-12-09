@@ -1,0 +1,13 @@
+diff --git a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Services/MonitoringRepository.cs b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Services/MonitoringRepository.cs
+index 1ab9745..76d51ae 100644
+--- a/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Services/MonitoringRepository.cs
++++ b/src/Modules/Monitoring/NGO.PMS.Monitoring.Infrastructure/Services/MonitoringRepository.cs
+@@ -358,7 +358,7 @@ public sealed class MonitoringRepository : IMonitoringRepository
+         {
+             var rows = await _db.Database
+                 .SqlQuery<TenantRow>(
+-                    $"SELECT id AS "Id", name AS "Name", COALESCE(subscription_tier, 'Standard') AS "Plan" FROM platform.tenants WHERE status = 'Active'")
++                    $"""SELECT id AS "Id", name AS "Name", COALESCE(subscription_tier, 'Standard') AS "Plan" FROM platform.tenants WHERE status = 'Active'""")
+                 .ToListAsync(ct);
+ 
+             return rows.ToDictionary(r => r.Id, r => (r.Name, r.Plan));

@@ -7,16 +7,22 @@ using NGO.PMS.Notifications.Domain.Enums;
 namespace NGO.PMS.Notifications.Application.IntegrationEventHandlers;
 
 /// <summary>
-/// Consumes BudgetExceededIntegrationEvent and creates an urgent in-app notification.
-/// If a project manager is identified, they receive the notification directly.
-/// Finance managers (org-wide) also receive a copy so they can take action.
+/// Consumes BudgetExceededIntegrationEvent, creates an urgent in-app notification,
+/// and dispatches Email and SMS alerts via the tenant's configured providers.
 /// </summary>
 public sealed class BudgetExceededNotificationHandler
     : INotificationHandler<BudgetExceededIntegrationEvent>
 {
     private readonly INotificationsDbContext _db;
+    private readonly INotificationDeliveryDispatcher? _dispatcher;
 
-    public BudgetExceededNotificationHandler(INotificationsDbContext db) => _db = db;
+    public BudgetExceededNotificationHandler(
+        INotificationsDbContext db,
+        INotificationDeliveryDispatcher? dispatcher = null)
+    {
+        _db = db;
+        _dispatcher = dispatcher;
+    }
 
     public async Task Handle(BudgetExceededIntegrationEvent notification, CancellationToken ct)
     {
@@ -34,13 +40,12 @@ public sealed class BudgetExceededNotificationHandler
             ? $"/fund-accounting/budgets?projectId={notification.ProjectId}"
             : "/fund-accounting/budgets";
 
-        // Notify the project manager if known
         if (notification.ProjectManagerId.HasValue && notification.ProjectManagerId != Guid.Empty)
         {
             var pmNotif = Notification.Create(
                 recipientUserId: notification.ProjectManagerId.Value,
                 eventType:       "budget.exceeded",
-                title:           "⚠ Budget Exceeded",
+                title:           "Budget Exceeded",
                 body:            body,
                 channel:         NotificationChannel.InApp,
                 priority:        NotificationPriority.High,
@@ -49,6 +54,24 @@ public sealed class BudgetExceededNotificationHandler
                 entityType:      "BudgetLine");
 
             await _db.Notifications.AddAsync(pmNotif, ct);
+            await _db.SaveChangesAsync(ct);
+
+            if (_dispatcher is not null)
+            {
+                await _dispatcher.DispatchAsync(new ExternalNotificationRequest(
+                    TenantId: notification.OrganizationId == Guid.Empty ? null : notification.OrganizationId,
+                    NotificationId: pmNotif.Id,
+                    RecipientUserId: notification.ProjectManagerId.Value,
+                    RecipientEmail: null,
+                    RecipientPhone: null,
+                    EventType: "budget.exceeded",
+                    Title: "Urgent: Budget Exceeded",
+                    Body: body,
+                    SendEmail: true,
+                    SendSms: true,
+                    IsUrgent: true), ct);
+            }
+            return;
         }
 
         await _db.SaveChangesAsync(ct);
