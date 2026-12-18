@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using NGO.PMS.Contracts.Services;
 using NGO.PMS.Feedback.Application.Abstractions;
 using NGO.PMS.Feedback.Infrastructure.Persistence;
+using NGO.PMS.Feedback.Infrastructure.Services;
 using NGO.PMS.SharedKernel.Outbox;
 
 namespace NGO.PMS.Feedback.API;
@@ -28,6 +30,7 @@ public static class FeedbackModuleExtensions
 
         services.AddScoped<IFeedbackDbContext>(sp => sp.GetRequiredService<FeedbackDbContext>());
         services.AddScoped<OutboxWriter<FeedbackDbContext>>();
+        services.AddScoped<IKoboRecordIngestor, KoboFeedbackIngestor>();
 
         return services;
     }

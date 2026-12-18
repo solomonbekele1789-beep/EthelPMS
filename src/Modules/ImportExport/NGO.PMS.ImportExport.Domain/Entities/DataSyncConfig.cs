@@ -16,6 +16,9 @@ public class DataSyncConfig : AuditableEntity, IMultiTenant
     public string MappingConfig { get; private set; } = string.Empty;
     public string? SyncFrequency { get; private set; }
     public DateTime? LastSyncAt { get; private set; }
+    public long? LastSyncedSubmissionId { get; private set; }
+    public string? LastSyncStatus { get; private set; }
+    public string? LastSyncSummary { get; private set; }
     public bool IsActive { get; private set; }
 
     // IMultiTenant
@@ -54,21 +57,28 @@ public class DataSyncConfig : AuditableEntity, IMultiTenant
         };
     }
 
-    public void Update(string name, string sourceUrl, string? apiKey, string mappingConfig, string? syncFrequency, bool isActive)
+    public void Update(string name, string sourceUrl, string? apiKey, string mappingConfig, string? syncFrequency, bool isActive, string? formId = null)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Sync config name is required.", nameof(name));
 
         Name = name;
         SourceUrl = sourceUrl;
-        ApiKey = apiKey;
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            ApiKey = apiKey;
+        if (formId is not null)
+            FormId = string.IsNullOrWhiteSpace(formId) ? null : formId.Trim();
         MappingConfig = mappingConfig;
         SyncFrequency = syncFrequency;
         IsActive = isActive;
     }
 
-    public void RecordSync()
+    public void RecordSync(long? lastSubmissionId = null, string status = "Success", string? summary = null)
     {
         LastSyncAt = DateTime.UtcNow;
+        if (lastSubmissionId.HasValue)
+            LastSyncedSubmissionId = lastSubmissionId.Value;
+        LastSyncStatus = status;
+        LastSyncSummary = summary is { Length: > 1000 } ? summary[..1000] : summary;
     }
 }

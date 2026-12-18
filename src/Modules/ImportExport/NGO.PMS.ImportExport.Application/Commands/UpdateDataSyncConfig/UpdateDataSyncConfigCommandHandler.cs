@@ -20,7 +20,7 @@ public sealed class UpdateDataSyncConfigCommandHandler : IRequestHandler<UpdateD
             .FirstOrDefaultAsync(c => c.Id == request.Id, ct)
             ?? throw new NotFoundException(nameof(Domain.Entities.DataSyncConfig), request.Id);
 
-        config.Update(request.Name, request.SourceUrl, request.ApiKey, request.MappingConfig, request.SyncFrequency, request.IsActive);
+        config.Update(request.Name, request.SourceUrl, request.ApiKey, request.MappingConfig, request.SyncFrequency, request.IsActive, request.FormId);
         await _db.SaveChangesAsync(ct);
         return Unit.Value;
     }

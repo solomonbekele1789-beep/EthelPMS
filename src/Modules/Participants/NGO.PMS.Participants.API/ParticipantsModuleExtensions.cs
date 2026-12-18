@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using NGO.PMS.Contracts.Services;
 using NGO.PMS.Participants.Application.Abstractions;
 using NGO.PMS.Participants.Infrastructure.Persistence;
+using NGO.PMS.Participants.Infrastructure.Services;
 using NGO.PMS.SharedKernel.Outbox;
 using NGO.PMS.SharedKernel.Persistence;
 
@@ -30,6 +32,7 @@ public static class ParticipantsModuleExtensions
 
         services.AddScoped<IParticipantsDbContext>(sp => sp.GetRequiredService<ParticipantsDbContext>());
         services.AddScoped<OutboxWriter<ParticipantsDbContext>>();
+        services.AddScoped<IKoboRecordIngestor, KoboParticipantIngestor>();
 
         return services;
     }

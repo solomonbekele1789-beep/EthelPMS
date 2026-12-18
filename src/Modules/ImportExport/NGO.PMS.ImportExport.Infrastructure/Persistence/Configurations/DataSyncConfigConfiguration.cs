@@ -20,6 +20,8 @@ public class DataSyncConfigConfiguration : IEntityTypeConfiguration<DataSyncConf
         builder.Property(e => e.TargetEntityType).IsRequired().HasMaxLength(100);
         builder.Property(e => e.MappingConfig).IsRequired().HasColumnType("text");
         builder.Property(e => e.SyncFrequency).HasMaxLength(100);
+        builder.Property(e => e.LastSyncStatus).HasMaxLength(30);
+        builder.Property(e => e.LastSyncSummary).HasMaxLength(1000);
 
         builder.HasIndex(e => e.Name)
             .HasDatabaseName("ix_data_sync_configs_name");

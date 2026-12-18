@@ -1,27 +1,18 @@
 using MediatR;
-using Microsoft.EntityFrameworkCore;
 using NGO.PMS.ImportExport.Application.Abstractions;
-using NGO.PMS.SharedKernel.Exceptions;
+using NGO.PMS.ImportExport.Application.DTOs;
 
 namespace NGO.PMS.ImportExport.Application.Commands.TriggerDataSync;
 
-public sealed class TriggerDataSyncCommandHandler : IRequestHandler<TriggerDataSyncCommand, Unit>
+public sealed class TriggerDataSyncCommandHandler : IRequestHandler<TriggerDataSyncCommand, DataSyncRunResultDto>
 {
-    private readonly IImportExportDbContext _db;
+    private readonly IDataSyncExecutor _executor;
 
-    public TriggerDataSyncCommandHandler(IImportExportDbContext db)
+    public TriggerDataSyncCommandHandler(IDataSyncExecutor executor)
     {
-        _db = db;
+        _executor = executor;
     }
 
-    public async Task<Unit> Handle(TriggerDataSyncCommand request, CancellationToken ct)
-    {
-        var config = await _db.DataSyncConfigs
-            .FirstOrDefaultAsync(c => c.Id == request.DataSyncConfigId && c.IsActive, ct)
-            ?? throw new NotFoundException(nameof(Domain.Entities.DataSyncConfig), request.DataSyncConfigId);
-
-        config.RecordSync();
-        await _db.SaveChangesAsync(ct);
-        return Unit.Value;
-    }
+    public Task<DataSyncRunResultDto> Handle(TriggerDataSyncCommand request, CancellationToken ct)
+        => _executor.ExecuteSyncAsync(request.DataSyncConfigId, ct);
 }

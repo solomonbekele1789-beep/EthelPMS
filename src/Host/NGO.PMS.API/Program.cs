@@ -726,6 +726,11 @@ try
         "platform-tenant-daily-usage-snapshot",
         job => job.ExecuteAsync(CancellationToken.None),
         Cron.Daily(2, 15));
+
+    RecurringJob.AddOrUpdate<KoboSyncJob>(
+        "kobo-data-sync",
+        job => job.ExecuteAsync(),
+        "*/5 * * * *");
 }
 catch (Exception ex) when (ex is Hangfire.PostgreSql.PostgreSqlDistributedLockException
                                or Npgsql.NpgsqlException

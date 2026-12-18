@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using NGO.PMS.ImportExport.Domain.Entities;
 using NGO.PMS.SharedKernel.Outbox;
 
@@ -11,5 +12,6 @@ public interface IImportExportDbContext
     DbSet<ExportJob> ExportJobs { get; }
     DbSet<DataSyncConfig> DataSyncConfigs { get; }
     DbSet<OutboxMessage> OutboxMessages { get; }
+    DatabaseFacade Database { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

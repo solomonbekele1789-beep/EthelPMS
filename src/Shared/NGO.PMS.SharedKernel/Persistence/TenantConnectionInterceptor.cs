@@ -20,7 +20,7 @@ public class TenantConnectionInterceptor : DbConnectionInterceptor
         ConnectionEndEventData eventData,
         CancellationToken cancellationToken = default)
     {
-        if (_currentUser.IsAuthenticated && _currentUser.OrganizationId != Guid.Empty)
+        if (_currentUser.OrganizationId != Guid.Empty)
         {
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT set_config('app.current_org_id', @orgId, false)";

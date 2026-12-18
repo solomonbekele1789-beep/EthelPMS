@@ -32,6 +32,11 @@ public static class ImportExportModuleExtensions
         services.AddScoped<OutboxWriter<ImportExportDbContext>>();
         services.AddScoped<IImportProcessor, CsvImportProcessor>();
         services.AddScoped<IExportProcessor, CsvExportProcessor>();
+        services.AddHttpClient<IKoboToolboxClient, KoboToolboxClient>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+        services.AddScoped<IDataSyncExecutor, DataSyncExecutor>();
 
         return services;
     }

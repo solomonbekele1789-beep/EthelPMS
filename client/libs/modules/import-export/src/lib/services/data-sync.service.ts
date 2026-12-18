@@ -7,6 +7,9 @@ import {
   DataSyncConfigDto,
   CreateDataSyncRequest,
   UpdateDataSyncRequest,
+  DataSyncRunResultDto,
+  KoboConnectionTestDto,
+  KoboSubmissionPreviewDto,
 } from '../models/data-sync.model';
 
 @Injectable({ providedIn: 'root' })
@@ -29,7 +32,15 @@ export class DataSyncService {
     return this.api.delete<void>(`/data-sync/${id}`);
   }
 
-  trigger(id: string): Observable<void> {
-    return this.api.post<void>(`/data-sync/${id}/trigger`, {});
+  trigger(id: string): Observable<DataSyncRunResultDto> {
+    return this.api.post<DataSyncRunResultDto>(`/data-sync/${id}/trigger`, {});
+  }
+
+  testConnection(id: string): Observable<KoboConnectionTestDto> {
+    return this.api.post<KoboConnectionTestDto>(`/data-sync/${id}/test`, {});
+  }
+
+  previewSubmissions(id: string, limit = 5): Observable<KoboSubmissionPreviewDto[]> {
+    return this.api.post<KoboSubmissionPreviewDto[]>(`/data-sync/${id}/preview?limit=${limit}`, {});
   }
 }

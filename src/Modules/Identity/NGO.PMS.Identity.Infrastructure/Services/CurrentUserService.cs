@@ -17,6 +17,12 @@ public class CurrentUserService : ICurrentUserService
     {
         get
         {
+            if (NGO.PMS.SharedKernel.Domain.BackgroundOrganizationContext.CurrentOrganizationId is { } bgOrgId
+                && bgOrgId != Guid.Empty)
+            {
+                return bgOrgId;
+            }
+
             var raw = _accessor.HttpContext?.User.FindFirstValue("tenant_id")
                    ?? _accessor.HttpContext?.User.FindFirstValue("org_id");
             return Guid.TryParse(raw, out var id) ? id : Guid.Empty;

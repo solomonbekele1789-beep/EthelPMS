@@ -22,6 +22,7 @@ public class ImportExportMappingProfile : Profile
             .ForMember(d => d.Status, o => o.MapFrom(s => s.Status.ToString()));
 
         CreateMap<DataSyncConfig, DataSyncConfigDto>()
-            .ForMember(d => d.SourceType, o => o.MapFrom(s => s.SourceType.ToString()));
+            .ForMember(d => d.SourceType, o => o.MapFrom(s => s.SourceType.ToString()))
+            .ForMember(d => d.HasApiKey, o => o.MapFrom(s => !string.IsNullOrWhiteSpace(s.ApiKey)));
     }
 }

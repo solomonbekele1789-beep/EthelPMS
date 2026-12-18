@@ -9,4 +9,5 @@ public sealed record UpdateDataSyncConfigCommand(
     string? ApiKey,
     string MappingConfig,
     string? SyncFrequency,
-    bool IsActive) : IRequest<Unit>;
+    bool IsActive,
+    string? FormId = null) : IRequest<Unit>;

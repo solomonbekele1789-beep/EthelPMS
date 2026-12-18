@@ -9,7 +9,8 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { DatePipe } from '@angular/common';
+import { MatTooltipModule } from '@angular/material/tooltip';
+import { DatePipe, JsonPipe } from '@angular/common';
 import { TranslatePipe } from '@ngx-translate/core';
 import {
   PageHeaderComponent,
@@ -23,7 +24,14 @@ import {
   selectDataSyncConfigs,
   selectImportExportLoading,
 } from '../../store/import-export.selectors';
-import { DataSyncConfigDto, DataSourceType, CreateDataSyncRequest, UpdateDataSyncRequest } from '../../models/data-sync.model';
+import {
+  DataSyncConfigDto,
+  DataSourceType,
+  CreateDataSyncRequest,
+  UpdateDataSyncRequest,
+  KoboConnectionTestDto,
+  KoboSubmissionPreviewDto,
+} from '../../models/data-sync.model';
 import { DataSyncService } from '../../services/data-sync.service';
 
 @Component({
@@ -39,7 +47,9 @@ import { DataSyncService } from '../../services/data-sync.service';
     MatSelectModule,
     MatSlideToggleModule,
     MatProgressSpinnerModule,
+    MatTooltipModule,
     DatePipe,
+    JsonPipe,
     TranslatePipe,
     PageHeaderComponent,
     DataTableComponent,
@@ -63,7 +73,7 @@ import { DataSyncService } from '../../services/data-sync.service';
           <div class="form-grid">
             <mat-form-field appearance="outline">
               <mat-label>{{ 'importexport.fields.name' | translate }}</mat-label>
-              <input matInput formControlName="name" />
+              <input matInput formControlName="name" placeholder="e.g. Adama Cohort Kobo Form" />
               @if (form.controls.name.hasError('required')) {
                 <mat-error>Name is required</mat-error>
               }
@@ -83,7 +93,7 @@ import { DataSyncService } from '../../services/data-sync.service';
 
             <mat-form-field appearance="outline">
               <mat-label>{{ 'importexport.fields.sourceUrl' | translate }}</mat-label>
-              <input matInput formControlName="sourceUrl" />
+              <input matInput formControlName="sourceUrl" placeholder="https://kf.kobotoolbox.org" />
               @if (form.controls.sourceUrl.hasError('required')) {
                 <mat-error>Source URL is required</mat-error>
               }
@@ -91,17 +101,18 @@ import { DataSyncService } from '../../services/data-sync.service';
 
             <mat-form-field appearance="outline">
               <mat-label>{{ 'importexport.fields.apiKey' | translate }}</mat-label>
-              <input matInput formControlName="apiKey" type="password" />
+              <input matInput formControlName="apiKey" type="password"
+                     [placeholder]="editing() ? 'Leave blank to keep existing API token' : 'KoboToolbox API Token'" />
             </mat-form-field>
 
             <mat-form-field appearance="outline">
               <mat-label>{{ 'importexport.fields.formId' | translate }}</mat-label>
-              <input matInput formControlName="formId" />
+              <input matInput formControlName="formId" placeholder="e.g. aBcDeFgHiJkLmN1234" />
             </mat-form-field>
 
             <mat-form-field appearance="outline">
               <mat-label>{{ 'importexport.fields.targetModule' | translate }}</mat-label>
-              <mat-select formControlName="targetModule">
+              <mat-select formControlName="targetModule" (selectionChange)="onTargetModuleChanged($event.value)">
                 @for (m of modules; track m) {
                   <mat-option [value]="m">{{ m }}</mat-option>
                 }
@@ -113,7 +124,7 @@ import { DataSyncService } from '../../services/data-sync.service';
 
             <mat-form-field appearance="outline">
               <mat-label>{{ 'importexport.fields.targetEntityType' | translate }}</mat-label>
-              <input matInput formControlName="targetEntityType" />
+              <input matInput formControlName="targetEntityType" placeholder="Participant / IndicatorMeasurement / FeedbackItem" />
               @if (form.controls.targetEntityType.hasError('required')) {
                 <mat-error>Target entity type is required</mat-error>
               }
@@ -121,13 +132,21 @@ import { DataSyncService } from '../../services/data-sync.service';
 
             <mat-form-field appearance="outline">
               <mat-label>{{ 'importexport.fields.syncFrequency' | translate }}</mat-label>
-              <input matInput formControlName="syncFrequency" placeholder="e.g. 0 */6 * * *" />
+              <input matInput formControlName="syncFrequency" placeholder="e.g. 0 */6 * * * (optional cron)" />
             </mat-form-field>
+
+            <div class="full-width mapping-toolbar">
+              <span>Mapping Configuration (Kobo question name -&gt; EthelPMS target field)</span>
+              <button mat-stroked-button type="button" (click)="applySampleMapping()">
+                <mat-icon>auto_fix_high</mat-icon>
+                Insert Sample Mapping
+              </button>
+            </div>
 
             <mat-form-field appearance="outline" class="full-width">
               <mat-label>{{ 'importexport.fields.mappingConfig' | translate }}</mat-label>
-              <textarea matInput formControlName="mappingConfig" rows="4"
-                        placeholder='JSON mapping configuration'></textarea>
+              <textarea matInput formControlName="mappingConfig" rows="5"
+                        placeholder='{"first_name": "firstName", "last_name": "lastName", "gender": "gender"}'></textarea>
               @if (form.controls.mappingConfig.hasError('required')) {
                 <mat-error>Mapping config is required</mat-error>
               }
@@ -156,12 +175,73 @@ import { DataSyncService } from '../../services/data-sync.service';
       </div>
     }
 
+    <!-- KoboToolbox Connection Inspector / Preview -->
+    @if (inspectingConfig(); as cfg) {
+      <div class="kobo-inspector">
+        <div class="inspector-header">
+          <div>
+            <h4>KoboToolbox Inspector — {{ cfg.name }}</h4>
+            <div class="webhook-row">
+              <span>Webhook URL (for Kobo REST Services):</span>
+              <code>{{ getWebhookUrl(cfg.id) }}</code>
+              <button mat-button type="button" (click)="copyText(getWebhookUrl(cfg.id))">Copy</button>
+            </div>
+          </div>
+          <div class="inspector-actions">
+            <button mat-stroked-button type="button" (click)="onPreviewSubmissions(cfg)" [disabled]="inspectLoading()">
+              <mat-icon>preview</mat-icon> Preview 5 Submissions
+            </button>
+            <button mat-button type="button" (click)="closeInspector()">Close</button>
+          </div>
+        </div>
+
+        @if (inspectLoading()) {
+          <mat-spinner diameter="28"></mat-spinner>
+        }
+
+        @if (testResult(); as tr) {
+          <div class="test-summary" [class.ok]="tr.connected" [class.err]="!tr.connected">
+            @if (tr.connected) {
+              <strong>Connected:</strong> {{ tr.assetName || tr.formId }} ({{ tr.deploymentSubmissionCount }} submissions on Kobo)
+            } @else {
+              <strong>Connection Failed:</strong> {{ tr.error }}
+            }
+          </div>
+
+          @if (tr.fields.length > 0) {
+            <div class="field-chips">
+              <div class="chips-title">Discovered Kobo Form Fields ({{ tr.fields.length }}):</div>
+              <div class="chips-wrap">
+                @for (f of tr.fields; track f.name) {
+                  <mat-chip [matTooltip]="(f.label || '') + ' [' + f.type + ']'">
+                    {{ f.name }} <span class="type-tag">({{ f.type }})</span>
+                  </mat-chip>
+                }
+              </div>
+            </div>
+          }
+        }
+
+        @if (previewItems().length > 0) {
+          <div class="preview-list">
+            <h5>Latest Submissions Preview (Raw -&gt; Mapped)</h5>
+            @for (item of previewItems(); track item.externalSubmissionId) {
+              <div class="preview-card">
+                <div><strong>Kobo _id:</strong> {{ item.externalSubmissionId }} ({{ item.submissionTime | date:'short' }})</div>
+                <pre>{{ item.mappedFields | json }}</pre>
+              </div>
+            }
+          </div>
+        }
+      </div>
+    }
+
     <app-data-table
       [columns]="columns()"
       [data]="configs()"
       [loading]="loading()"
       emptyTitle="No data sync configurations"
-      emptyMessage="Create a sync configuration to connect external data sources.">
+      emptyMessage="Create a KoboToolbox sync configuration to pull field submissions automatically.">
     </app-data-table>
 
     <ng-template #sourceTypeTpl let-row>
@@ -176,39 +256,60 @@ import { DataSyncService } from '../../services/data-sync.service';
 
     <ng-template #lastSyncTpl let-row>
       @if (row.lastSyncAt) {
-        {{ row.lastSyncAt | date:'medium' }}
+        <div>{{ row.lastSyncAt | date:'short' }}</div>
+        @if (row.lastSyncSummary) {
+          <small class="sync-summary">{{ row.lastSyncStatus }} — {{ row.lastSyncSummary }}</small>
+        }
       } @else {
         Never
       }
     </ng-template>
 
     <ng-template #actionsTpl let-row>
-      <button mat-icon-button *appHasPermission="'importexport.sync.update'" (click)="onTriggerSync(row)">
+      @if (row.sourceType === 'KoboToolbox') {
+        <button mat-icon-button matTooltip="Test Connection & Inspect Kobo Fields"
+                *appHasPermission="'importexport.sync.read'" (click)="onTestConnection(row)">
+          <mat-icon>wifi_tethering</mat-icon>
+        </button>
+      }
+      <button mat-icon-button matTooltip="Sync Now"
+              *appHasPermission="'importexport.sync.update'" (click)="onTriggerSync(row)">
         <mat-icon>sync</mat-icon>
       </button>
-      <button mat-icon-button *appHasPermission="'importexport.sync.update'" (click)="onEdit(row)">
+      <button mat-icon-button matTooltip="Edit"
+              *appHasPermission="'importexport.sync.update'" (click)="onEdit(row)">
         <mat-icon>edit</mat-icon>
       </button>
-      <button mat-icon-button *appHasPermission="'importexport.sync.delete'" (click)="onDelete(row)">
+      <button mat-icon-button matTooltip="Delete"
+              *appHasPermission="'importexport.sync.delete'" (click)="onDelete(row)">
         <mat-icon>delete</mat-icon>
       </button>
     </ng-template>
   `,
   styles: `
     :host { display: block; }
-    .sync-form {
+    .sync-form, .kobo-inspector {
       margin-bottom: 1.5rem;
       padding: 1rem;
       border: 1px solid rgba(0, 0, 0, 0.12);
       border-radius: 8px;
+      background: #fff;
     }
-    .sync-form h4 { margin: 0 0 1rem; }
+    .sync-form h4, .kobo-inspector h4 { margin: 0 0 0.75rem; }
     .form-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 0 1.5rem;
     }
     .full-width { grid-column: 1 / -1; }
+    .mapping-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.5rem;
+      font-size: 0.875rem;
+      color: rgba(0, 0, 0, 0.7);
+    }
     .toggle-row { grid-column: 1 / -1; margin-bottom: 1rem; }
     .form-actions {
       display: flex;
@@ -216,6 +317,21 @@ import { DataSyncService } from '../../services/data-sync.service';
       gap: 0.5rem;
       margin-top: 0.5rem;
     }
+    .inspector-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+    .inspector-actions { display: flex; gap: 0.5rem; }
+    .webhook-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.85rem; margin-bottom: 0.5rem; }
+    .webhook-row code { background: #f5f5f5; padding: 2px 6px; border-radius: 4px; }
+    .test-summary { padding: 0.5rem 0.75rem; border-radius: 6px; margin-top: 0.5rem; }
+    .test-summary.ok { background: #e8f5e9; color: #1b5e20; }
+    .test-summary.err { background: #ffebee; color: #b71c1c; }
+    .field-chips { margin-top: 0.75rem; }
+    .chips-title { font-size: 0.85rem; font-weight: 500; margin-bottom: 0.5rem; }
+    .chips-wrap { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    .type-tag { opacity: 0.65; font-size: 0.75rem; }
+    .preview-list { margin-top: 1rem; display: grid; gap: 0.5rem; }
+    .preview-card { background: #fafafa; padding: 0.5rem; border-radius: 4px; border: 1px solid #eee; }
+    .preview-card pre { margin: 0.25rem 0 0; font-size: 0.78rem; overflow-x: auto; }
+    .sync-summary { display: block; color: rgba(0, 0, 0, 0.6); font-size: 0.75rem; }
     .active-chip { --mdc-chip-elevated-container-color: #c8e6c9; }
     .inactive-chip { --mdc-chip-elevated-container-color: #e0e0e0; }
   `,
@@ -234,17 +350,22 @@ export default class DataSyncListComponent implements OnInit {
   readonly editingId = signal('');
   readonly submitting = signal(false);
 
-  readonly modules = ['Projects', 'Participants', 'FundAccounting', 'Assets', 'Training', 'Procurement'];
+  readonly inspectingConfig = signal<DataSyncConfigDto | null>(null);
+  readonly inspectLoading = signal(false);
+  readonly testResult = signal<KoboConnectionTestDto | null>(null);
+  readonly previewItems = signal<KoboSubmissionPreviewDto[]>([]);
+
+  readonly modules = ['Participants', 'MEAL', 'Feedback', 'Projects', 'FundAccounting', 'Assets', 'Training', 'Procurement'];
   readonly sourceTypes: DataSourceType[] = ['KoboToolbox', 'ODK', 'CommCare', 'CustomApi'];
 
   readonly form = this.fb.nonNullable.group({
     name: ['', [Validators.required]],
-    sourceType: ['' as string, [Validators.required]],
-    sourceUrl: ['', [Validators.required]],
+    sourceType: ['KoboToolbox' as string, [Validators.required]],
+    sourceUrl: ['https://kf.kobotoolbox.org', [Validators.required]],
     apiKey: [''],
     formId: [''],
-    targetModule: ['' as string, [Validators.required]],
-    targetEntityType: ['', [Validators.required]],
+    targetModule: ['Participants' as string, [Validators.required]],
+    targetEntityType: ['Participant', [Validators.required]],
     mappingConfig: ['', [Validators.required]],
     syncFrequency: [''],
     isActive: [true],
@@ -273,9 +394,67 @@ export default class DataSyncListComponent implements OnInit {
   onShowCreateForm(): void {
     this.editing.set(false);
     this.editingId.set('');
-    this.form.reset();
-    this.form.patchValue({ isActive: true });
+    this.form.reset({
+      sourceType: 'KoboToolbox',
+      sourceUrl: 'https://kf.kobotoolbox.org',
+      targetModule: 'Participants',
+      targetEntityType: 'Participant',
+      isActive: true,
+    });
+    this.applySampleMapping();
     this.showForm.set(true);
+  }
+
+  onTargetModuleChanged(mod: string): void {
+    const defaultEntity = mod === 'MEAL'
+      ? 'IndicatorMeasurement'
+      : mod === 'Feedback'
+        ? 'FeedbackItem'
+        : mod === 'Participants'
+          ? 'Participant'
+          : mod;
+    this.form.patchValue({ targetEntityType: defaultEntity });
+  }
+
+  applySampleMapping(): void {
+    const mod = this.form.controls.targetModule.value;
+    let sample: Record<string, unknown>;
+    if (mod === 'MEAL') {
+      sample = {
+        fields: {
+          indicator_value: 'value',
+          reporting_period: 'period',
+          male_count: 'male',
+          female_count: 'female',
+          notes: 'notes',
+        },
+        defaults: {
+          mealIndicatorId: '<PUT-MEAL-INDICATOR-GUID-HERE>',
+        },
+      };
+    } else if (mod === 'Feedback') {
+      sample = {
+        complaint_text: 'description',
+        feedback_type: 'type',
+        priority: 'priority',
+        submitter_name: 'submitterName',
+        phone: 'submitterContact',
+        location: 'location',
+      };
+    } else {
+      sample = {
+        first_name: 'firstName',
+        last_name: 'lastName',
+        gender: 'gender',
+        phone: 'phone',
+        id_number: 'idNumber',
+        region: 'region',
+        zone: 'zone',
+        woreda: 'woreda',
+        kebele: 'kebele',
+      };
+    }
+    this.form.patchValue({ mappingConfig: JSON.stringify(sample, null, 2) });
   }
 
   onEdit(row: DataSyncConfigDto): void {
@@ -285,9 +464,11 @@ export default class DataSyncListComponent implements OnInit {
       name: row.name,
       sourceType: row.sourceType,
       sourceUrl: row.sourceUrl,
+      apiKey: '',
       formId: row.formId ?? '',
       targetModule: row.targetModule,
       targetEntityType: row.targetEntityType,
+      mappingConfig: row.mappingConfig ?? '',
       syncFrequency: row.syncFrequency ?? '',
       isActive: row.isActive,
     });
@@ -310,6 +491,7 @@ export default class DataSyncListComponent implements OnInit {
         name: value.name,
         sourceUrl: value.sourceUrl,
         apiKey: value.apiKey || undefined,
+        formId: value.formId || undefined,
         mappingConfig: value.mappingConfig,
         syncFrequency: value.syncFrequency || undefined,
         isActive: value.isActive,
@@ -356,9 +538,63 @@ export default class DataSyncListComponent implements OnInit {
 
   onTriggerSync(row: DataSyncConfigDto): void {
     this.dataSyncService.trigger(row.id).subscribe({
-      next: () => this.notification.success('Sync triggered for ' + row.name),
-      error: () => this.notification.error('Failed to trigger sync'),
+      next: (res) => {
+        if (res.status === 'Failed') {
+          this.notification.error(`Sync failed: ${res.summary}`);
+        } else {
+          this.notification.success(`${row.name}: ${res.summary}`);
+        }
+        this.store.dispatch(ImportExportActions.loadSyncConfigs());
+      },
+      error: () => this.notification.error('Failed to execute sync'),
     });
+  }
+
+  onTestConnection(row: DataSyncConfigDto): void {
+    this.inspectingConfig.set(row);
+    this.testResult.set(null);
+    this.previewItems.set([]);
+    this.inspectLoading.set(true);
+
+    this.dataSyncService.testConnection(row.id).subscribe({
+      next: (res) => {
+        this.testResult.set(res);
+        this.inspectLoading.set(false);
+      },
+      error: () => {
+        this.inspectLoading.set(false);
+        this.notification.error('Failed to test KoboToolbox connection');
+      },
+    });
+  }
+
+  onPreviewSubmissions(row: DataSyncConfigDto): void {
+    this.inspectLoading.set(true);
+    this.dataSyncService.previewSubmissions(row.id, 5).subscribe({
+      next: (items) => {
+        this.previewItems.set(items);
+        this.inspectLoading.set(false);
+      },
+      error: () => {
+        this.inspectLoading.set(false);
+        this.notification.error('Failed to load submission preview');
+      },
+    });
+  }
+
+  closeInspector(): void {
+    this.inspectingConfig.set(null);
+    this.testResult.set(null);
+    this.previewItems.set([]);
+  }
+
+  getWebhookUrl(configId: string): string {
+    return `${window.location.origin}/api/v1/data-sync/kobo/webhook/${configId}`;
+  }
+
+  copyText(text: string): void {
+    navigator.clipboard?.writeText(text);
+    this.notification.success('Copied to clipboard');
   }
 
   onDelete(row: DataSyncConfigDto): void {
