@@ -409,6 +409,12 @@ if (app.Environment.IsDevelopment())
                 DROP SCHEMA IF EXISTS partnerships CASCADE;
                 DROP SCHEMA IF EXISTS reports CASCADE;
                 DROP SCHEMA IF EXISTS importexport CASCADE;
+                DROP SCHEMA IF EXISTS feedback CASCADE;
+                DROP SCHEMA IF EXISTS settings CASCADE;
+                DROP SCHEMA IF EXISTS knowledge CASCADE;
+                DROP SCHEMA IF EXISTS notifications CASCADE;
+                DROP SCHEMA IF EXISTS fieldops CASCADE;
+                DROP SCHEMA IF EXISTS monitoring CASCADE;
                 DROP SCHEMA IF EXISTS hangfire CASCADE;
                 DROP TABLE IF EXISTS schemaversions;
                 DROP TABLE IF EXISTS ""__EFMigrationsHistory_Identity"";
@@ -431,24 +437,18 @@ if (app.Environment.IsDevelopment())
 
     async Task CreateModuleTables<TInterface>(IServiceProvider s, Microsoft.Extensions.Logging.ILogger log) where TInterface : notnull
     {
-        var ctx = s.GetRequiredService<TInterface>();
+        await using var moduleScope = s.CreateAsyncScope();
+        var ctx = moduleScope.ServiceProvider.GetRequiredService<TInterface>();
         if (ctx is DbContext db)
         {
+            var conn = db.Database.GetDbConnection();
             try
             {
-                var entity = db.Model.GetEntityTypes()
-                    .FirstOrDefault(e => e.FindPrimaryKey() != null && e.GetTableName() != null && !e.IsTableExcludedFromMigrations());
+                if (conn.State != System.Data.ConnectionState.Open)
+                    await conn.OpenAsync();
 
-                var tableExists = false;
-                if (entity is not null)
+                async Task<bool> TableExistsAsync(string tableSchema, string tableName)
                 {
-                    var tableName = entity.GetTableName();
-                    var tableSchema = entity.GetSchema() ?? db.Model.GetDefaultSchema() ?? "public";
-
-                    var conn = db.Database.GetDbConnection();
-                    if (conn.State != System.Data.ConnectionState.Open)
-                        await conn.OpenAsync();
-
                     await using var cmd = conn.CreateCommand();
                     cmd.CommandText = "SELECT 1 FROM information_schema.tables WHERE table_schema = @schema AND table_name = @table LIMIT 1;";
 
@@ -462,31 +462,92 @@ if (app.Environment.IsDevelopment())
                     pTable.Value = tableName;
                     cmd.Parameters.Add(pTable);
 
-                    tableExists = await cmd.ExecuteScalarAsync() is not null;
+                    return await cmd.ExecuteScalarAsync() is not null;
+                }
+
+                var designTimeModel = db.GetService<Microsoft.EntityFrameworkCore.Metadata.IDesignTimeModel>().Model;
+
+                async Task EnsureOutboxTableAsync()
+                {
+                    var outboxEntity = designTimeModel.FindEntityType(typeof(NGO.PMS.SharedKernel.Outbox.OutboxMessage));
+                    if (outboxEntity is null || outboxEntity.IsTableExcludedFromMigrations())
+                        return;
+
+                    var outboxTable = outboxEntity.GetTableName();
+                    var outboxSchema = outboxEntity.GetSchema() ?? designTimeModel.GetDefaultSchema() ?? "public";
+                    if (!string.IsNullOrEmpty(outboxTable) && !await TableExistsAsync(outboxSchema, outboxTable))
+                    {
+#pragma warning disable EF1002 // schema/table names come from EF model metadata, not user input
+                        await db.Database.ExecuteSqlRawAsync($@"
+                            CREATE SCHEMA IF NOT EXISTS ""{outboxSchema}"";
+                            CREATE TABLE IF NOT EXISTS ""{outboxSchema}"".""{outboxTable}"" (
+                                id uuid NOT NULL,
+                                organization_id uuid NOT NULL,
+                                event_type character varying(500) NOT NULL,
+                                payload text NOT NULL,
+                                created_at timestamp with time zone NOT NULL,
+                                processed_at timestamp with time zone,
+                                error character varying(2000),
+                                retry_count integer NOT NULL,
+                                CONSTRAINT ""pk_{outboxTable}"" PRIMARY KEY (id)
+                            );
+                            CREATE INDEX IF NOT EXISTS ""ix_{outboxTable}_organization_id_processed_at""
+                                ON ""{outboxSchema}"".""{outboxTable}"" (organization_id, processed_at)
+                                WHERE processed_at IS NULL;
+                            CREATE INDEX IF NOT EXISTS ""ix_{outboxTable}_processed_at""
+                                ON ""{outboxSchema}"".""{outboxTable}"" (processed_at)
+                                WHERE processed_at IS NULL;");
+#pragma warning restore EF1002
+                        log.LogInformation("Created missing outbox table {Schema}.{Table} for {Context}", outboxSchema, outboxTable, typeof(TInterface).Name);
+                    }
+                }
+
+                var entity = designTimeModel.GetEntityTypes()
+                    .FirstOrDefault(e => e.FindPrimaryKey() != null && e.GetTableName() != null && !e.IsTableExcludedFromMigrations());
+
+                var tableExists = false;
+                if (entity is not null)
+                {
+                    var tableName = entity.GetTableName()!;
+                    var tableSchema = entity.GetSchema() ?? designTimeModel.GetDefaultSchema() ?? "public";
+                    tableExists = await TableExistsAsync(tableSchema, tableName);
                 }
 
                 if (!tableExists)
                 {
-                    var schema = entity?.GetSchema() ?? db.Model.GetDefaultSchema();
+                    var schema = entity?.GetSchema() ?? designTimeModel.GetDefaultSchema();
                     if (!string.IsNullOrEmpty(schema))
                     {
 #pragma warning disable EF1002 // schema name comes from EF model metadata, not user input
-                        await db.Database.ExecuteSqlRawAsync($"CREATE SCHEMA IF NOT EXISTS {schema};");
+                        await db.Database.ExecuteSqlRawAsync($"CREATE SCHEMA IF NOT EXISTS \"{schema}\";");
 #pragma warning restore EF1002
                     }
-                    var creator = db.Database
-                        .GetService<Microsoft.EntityFrameworkCore.Storage.IRelationalDatabaseCreator>();
-                    await creator.CreateTablesAsync();
-                    log.LogInformation("Created tables for {Context}", typeof(TInterface).Name);
+                    try
+                    {
+                        var creator = db.Database
+                            .GetService<Microsoft.EntityFrameworkCore.Storage.IRelationalDatabaseCreator>();
+                        await creator.CreateTablesAsync();
+                        log.LogInformation("Created tables for {Context}", typeof(TInterface).Name);
+                    }
+                    catch (Npgsql.PostgresException ex) when (ex.SqlState is "42P07" or "42710")
+                    {
+                        log.LogDebug("Tables for {Context} already exist, skipping", typeof(TInterface).Name);
+                    }
                 }
                 else
                 {
                     log.LogDebug("Tables for {Context} already exist, skipping", typeof(TInterface).Name);
                 }
+
+                await EnsureOutboxTableAsync();
             }
             catch (Npgsql.PostgresException ex) when (ex.SqlState is "42P07" or "42710")
             {
                 log.LogDebug("Tables for {Context} already exist, skipping", typeof(TInterface).Name);
+            }
+            finally
+            {
+                await db.Database.CloseConnectionAsync();
             }
         }
     }
@@ -507,6 +568,7 @@ if (app.Environment.IsDevelopment())
     await CreateModuleTables<NGO.PMS.Assets.Application.Abstractions.IAssetsDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.Training.Application.Abstractions.ITrainingDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.Travel.Application.Contracts.ITravelDbContext>(sp, startupLogger);
+    await CreateModuleTables<NGO.PMS.FieldOps.Application.Contracts.IFieldOpsDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.Tasks.Application.Abstractions.ITasksDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.Risk.Application.Abstractions.IRiskDbContext>(sp, startupLogger);
     await CreateModuleTables<NGO.PMS.Donors.Application.Abstractions.IDonorsDbContext>(sp, startupLogger);

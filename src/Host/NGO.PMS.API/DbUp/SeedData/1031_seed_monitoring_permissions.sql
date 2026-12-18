@@ -11,8 +11,8 @@ VALUES
 ON CONFLICT DO NOTHING;
 
 -- Assign monitoring permissions to existing SuperAdmin / PlatformAdmin roles (idempotent)
-INSERT INTO identity.role_permissions (role_id, permission_id)
-SELECT r.id, p.id
+INSERT INTO identity.role_permissions (id, role_id, permission_id)
+SELECT gen_random_uuid(), r.id, p.id
 FROM identity.roles r
 CROSS JOIN identity.permissions p
 WHERE LOWER(r.name) IN ('superadmin', 'platformadmin')

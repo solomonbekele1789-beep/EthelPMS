@@ -21,8 +21,9 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, LoginResponse>
     public async Task<LoginResponse> Handle(LoginCommand request, CancellationToken cancellationToken)
     {
         var user = await _db.Users
+            .IgnoreQueryFilters()
             .Include(u => u.UserRoles).ThenInclude(ur => ur.Role).ThenInclude(r => r.RolePermissions).ThenInclude(rp => rp.Permission)
-            .FirstOrDefaultAsync(u => u.Email == request.Email.ToLowerInvariant().Trim(), cancellationToken)
+            .FirstOrDefaultAsync(u => !u.IsDeleted && u.Email == request.Email.ToLowerInvariant().Trim(), cancellationToken)
             ?? throw new UnauthorizedAccessException("Invalid email or password.");
 
         if (!user.IsActive)
@@ -42,17 +43,22 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, LoginResponse>
 
         user.RecordSuccessfulLogin();
 
-        var permissions = user.UserRoles
-            .SelectMany(ur => ur.Role.RolePermissions)
+        var activeRoles = user.UserRoles
+            .Where(ur => ur.Role is not null && !ur.Role.IsDeleted)
+            .Select(ur => ur.Role)
+            .ToList();
+
+        var permissions = activeRoles
+            .SelectMany(r => r.RolePermissions)
             .Select(rp => rp.Permission.Code)
             .Distinct()
             .ToList();
 
-        var roles = user.UserRoles.Select(ur => ur.Role.Name).ToList();
+        var roles = activeRoles.Select(r => r.Name).ToList();
 
         var org = await _db.Organizations.FirstOrDefaultAsync(o => o.Id == user.OrganizationId, cancellationToken);
         var office = user.OfficeId.HasValue
-            ? await _db.Offices.FirstOrDefaultAsync(o => o.Id == user.OfficeId, cancellationToken)
+            ? await _db.Offices.IgnoreQueryFilters().FirstOrDefaultAsync(o => !o.IsDeleted && o.Id == user.OfficeId, cancellationToken)
             : null;
 
         var accessToken = _jwtService.GenerateAccessToken(user, permissions, roles);

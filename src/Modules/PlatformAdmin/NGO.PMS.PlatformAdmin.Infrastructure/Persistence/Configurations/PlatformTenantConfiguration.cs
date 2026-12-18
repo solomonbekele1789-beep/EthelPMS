@@ -19,6 +19,8 @@ public class PlatformTenantConfiguration : IEntityTypeConfiguration<PlatformTena
         builder.Property(t => t.Status).HasMaxLength(30).IsRequired();
         builder.Property(t => t.SuspensionReason).HasMaxLength(500);
         builder.Property(t => t.Timezone).HasMaxLength(50).HasDefaultValue("Africa/Addis_Ababa");
+        builder.Property(t => t.TrialWarned7dAt).HasColumnName("trial_warned_7d_at");
+        builder.Property(t => t.TrialWarned2dAt).HasColumnName("trial_warned_2d_at");
 
         builder.HasIndex(t => t.Slug).IsUnique();
 

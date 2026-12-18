@@ -21,9 +21,13 @@ public class SetupPasswordCommandHandler : IRequestHandler<SetupPasswordCommand>
         var tokenHash = Convert.ToBase64String(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(request.Token)));
 
         var resetToken = await _db.PasswordResetTokens
+            .IgnoreQueryFilters()
             .Include(t => t.User)
             .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, cancellationToken)
             ?? throw new BusinessRuleException("Invalid or expired setup token.");
+
+        if (resetToken.User is null || resetToken.User.IsDeleted)
+            throw new BusinessRuleException("Invalid or expired setup token.");
 
         if (!resetToken.IsValid ||
             (!string.IsNullOrEmpty(resetToken.Purpose) && resetToken.Purpose != "password_setup"))

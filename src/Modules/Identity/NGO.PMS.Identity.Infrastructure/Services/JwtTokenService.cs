@@ -77,10 +77,11 @@ public class JwtTokenService : IJwtTokenService
     {
         var tokenHash = HashToken(token);
         var refreshToken = await _db.RefreshTokens
+            .IgnoreQueryFilters()
             .Include(t => t.User)
             .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, ct);
 
-        if (refreshToken is null)
+        if (refreshToken is null || refreshToken.User is null || refreshToken.User.IsDeleted)
             return null;
 
         // Reuse detection: if an already-revoked refresh token is replayed, revoke ALL user tokens

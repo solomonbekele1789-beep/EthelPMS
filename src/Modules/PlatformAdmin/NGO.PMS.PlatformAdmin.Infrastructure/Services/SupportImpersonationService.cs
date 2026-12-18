@@ -39,7 +39,7 @@ public sealed class SupportImpersonationService(IConfiguration configuration) : 
         await using var conn = new NpgsqlConnection(connStr);
 
         var tenant = await conn.QueryFirstOrDefaultAsync<TenantLookupRow>(
-            "SELECT id AS Id, slug AS Slug, status AS Status FROM platform.tenants WHERE id = @TenantId AND is_deleted = false",
+            "SELECT id AS Id, slug AS Slug, status AS Status FROM platform.tenants WHERE id = @TenantId",
             new { TenantId = tenantId })
             ?? throw new NotFoundException("Tenant", tenantId);
 

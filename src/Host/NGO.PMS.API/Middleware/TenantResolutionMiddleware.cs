@@ -40,7 +40,7 @@ public sealed class TenantResolutionMiddleware(RequestDelegate next)
                             SELECT id, slug, name, status, connection_string, max_users, max_projects,
                                    trial_ends_at AS TrialEndsAt, COALESCE(trial_lock_mode, 'ReadOnly') AS TrialLockMode
                             FROM platform.tenants
-                            WHERE id = @Id AND is_deleted = false
+                            WHERE id = @Id
                             """,
                             new { Id = tenantId });
 

@@ -22,7 +22,7 @@ public sealed class TenantDailyUsageSnapshotJob(
         {
             await using var conn = new NpgsqlConnection(connStr);
             var tenantIds = (await conn.QueryAsync<Guid>(
-                "SELECT id FROM platform.tenants WHERE is_deleted = false AND status <> 'Decommissioned'")).ToList();
+                "SELECT id FROM platform.tenants WHERE status <> 'Decommissioned'")).ToList();
 
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
             var captured = 0;

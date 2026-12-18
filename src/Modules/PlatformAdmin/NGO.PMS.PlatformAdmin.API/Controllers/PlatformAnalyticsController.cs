@@ -19,7 +19,7 @@ public class PlatformAnalyticsController(IConfiguration configuration) : Control
         await using var conn = new NpgsqlConnection(connStr);
 
         var statusCounts = (await conn.QueryAsync<StatusCountRow>(
-            "SELECT status AS Status, COUNT(1)::int AS Count FROM platform.tenants WHERE is_deleted = false GROUP BY status"))
+            "SELECT status AS Status, COUNT(1)::int AS Count FROM platform.tenants GROUP BY status"))
             .ToDictionary(x => x.Status, x => x.Count, StringComparer.OrdinalIgnoreCase);
 
         var totalTenants = statusCounts.Values.Sum();
@@ -38,7 +38,7 @@ public class PlatformAnalyticsController(IConfiguration configuration) : Control
                    COALESCE(SUM(sp.price_monthly_etb), 0) AS MrrEtb
             FROM platform.tenants t
             JOIN platform.subscription_packages sp ON sp.id = t.subscription_package_id
-            WHERE t.is_deleted = false AND t.status = 'Active'
+            WHERE t.status = 'Active'
             """) ?? new MrrRow(0, 0);
 
         var totalUsers = await conn.ExecuteScalarAsync<int>(
@@ -61,8 +61,7 @@ public class PlatformAnalyticsController(IConfiguration configuration) : Control
             SELECT id AS Id, name AS Name, slug AS Slug, admin_email AS AdminEmail,
                    trial_ends_at AS TrialEndsAt, trial_extended_count AS TrialExtendedCount
             FROM platform.tenants
-            WHERE is_deleted = false
-              AND status = 'Trial'
+            WHERE status = 'Trial'
               AND trial_ends_at IS NOT NULL
               AND trial_ends_at <= NOW() + INTERVAL '7 days'
             ORDER BY trial_ends_at ASC
@@ -75,7 +74,7 @@ public class PlatformAnalyticsController(IConfiguration configuration) : Control
                    COUNT(t.id)::int AS TenantCount,
                    COALESCE(SUM(CASE WHEN t.status = 'Active' THEN sp.price_monthly_usd ELSE 0 END), 0) AS MrrUsd
             FROM platform.subscription_packages sp
-            LEFT JOIN platform.tenants t ON t.subscription_package_id = sp.id AND t.is_deleted = false
+            LEFT JOIN platform.tenants t ON t.subscription_package_id = sp.id
             GROUP BY sp.id, sp.name
             ORDER BY TenantCount DESC
             """)).ToList();
@@ -222,7 +221,6 @@ public class PlatformAnalyticsController(IConfiguration configuration) : Control
                    (SELECT COUNT(1) FROM projects.projects p WHERE p.organization_id = t.id AND p.is_deleted = false)::int AS CurrentProjects
             FROM platform.tenants t
             JOIN platform.subscription_packages sp ON sp.id = t.subscription_package_id
-            WHERE t.is_deleted = false
             ORDER BY t.created_at DESC
             """);
 
@@ -233,7 +231,7 @@ public class PlatformAnalyticsController(IConfiguration configuration) : Control
             sb.AppendLine(string.Join(",",
                 Csv(r.Slug), Csv(r.Name), Csv(r.Status), Csv(r.AdminEmail), Csv(r.PackageName),
                 r.MonthlyUsd.ToString("0.00"), r.CurrentUsers, r.MaxUsers, r.CurrentProjects, r.MaxProjects,
-                r.CreatedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")));
+                DateTime.SpecifyKind(r.CreatedAt, DateTimeKind.Utc).ToString("yyyy-MM-dd HH:mm:ss")));
         }
 
         return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"ethelpms-tenants-{DateTime.UtcNow:yyyyMMdd}.csv");
@@ -246,9 +244,9 @@ public class PlatformAnalyticsController(IConfiguration configuration) : Control
     private sealed record MrrRow(decimal MrrUsd, decimal MrrEtb);
     private sealed record IncidentCountRow(int OpenCount, int CriticalCount);
     private sealed record TenantBillingRow(decimal TotalBilled, decimal TotalPaid, int UnpaidCount);
-    private sealed record ExpiringTrialItem(Guid Id, string Name, string Slug, string AdminEmail, DateTimeOffset? TrialEndsAt, int TrialExtendedCount);
+    private sealed record ExpiringTrialItem(Guid Id, string Name, string Slug, string AdminEmail, DateTime? TrialEndsAt, int TrialExtendedCount);
     private sealed record PlanDistributionItem(string PackageName, int TenantCount, decimal MrrUsd);
-    private sealed record HealthSnapshotItem(string CheckName, string Status, int? DurationMs, DateTimeOffset CheckedAt);
-    private sealed record DailyTrendPoint(DateTime Date, int TotalUsers, int ActiveUsers, int TotalProjects, long StorageBytes);
-    private sealed record TenantExportRow(string Slug, string Name, string Status, string AdminEmail, string PackageName, decimal MonthlyUsd, int MaxUsers, int MaxProjects, DateTimeOffset CreatedAt, int CurrentUsers, int CurrentProjects);
+    private sealed record HealthSnapshotItem(string CheckName, string Status, int? DurationMs, DateTime CheckedAt);
+    private sealed record DailyTrendPoint(DateOnly Date, int TotalUsers, int ActiveUsers, int TotalProjects, long StorageBytes);
+    private sealed record TenantExportRow(string Slug, string Name, string Status, string AdminEmail, string PackageName, decimal MonthlyUsd, int MaxUsers, int MaxProjects, DateTime CreatedAt, int CurrentUsers, int CurrentProjects);
 }
